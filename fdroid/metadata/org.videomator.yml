@@ -11,10 +11,6 @@ Changelog: https://git.naxod.com/luca/videomator/-/tags
 Name: Videomator
 AutoName: Videomator
 
-# Summary/Description/changelog/icone vengono da fastlane/ nell'app repo
-# (fdroiddata CI: make-summary-translatable sposta Summary dal yml, quindi
-# nel yml non va messo; Description è DEPRECATED nello schema).
-
 RepoType: git
 Repo: https://git.naxod.com/luca/videomator.git
 
@@ -28,6 +24,6 @@ Builds:
     output: app/build/outputs/apk/release/app-release-unsigned.apk
 
 AutoUpdateMode: Version
-UpdateCheckMode: Tags v%v
+UpdateCheckMode: Tags v[0-9]+\.[0-9]+\.[0-9]+$
 CurrentVersion: 0.6.0
 CurrentVersionCode: 5
