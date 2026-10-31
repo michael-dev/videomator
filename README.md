@@ -49,23 +49,31 @@ Debug APK: `app/build/outputs/apk/debug/app-debug.apk` — install on a device w
 
 Bug reports and feature requests: [issues](https://git.naxod.com/luca/videomator/issues) and [discussions](https://git.naxod.com/luca/videomator/discussions).
 
+## Links
+
+- Website: https://naxod.com/projects/videomator
+- Support: lab@naxod.com
+- Donate: [Liberapay](https://liberapay.com/Naxod/) · [Ko-fi](https://ko-fi.com/naxod)
+
 ## License
 
-GPL v3 or later — see [LICENSE](LICENSE). Third-party dependencies (AndroidX, Jetpack Compose, Kotlin coroutines, Gson) are Apache-2.0.
+AGPL-3.0-only — see [LICENSE](LICENSE). Third-party dependencies (AndroidX, Jetpack Compose, Kotlin coroutines, Gson) are Apache-2.0.
 
 ## F-Droid metadata
 
 ```yaml
 Name: Videomator
-Summary: Open-source multi-track audio and video editor for Android
-License: GPL-3.0-or-later
-Author: Naxod Lab
-WebSite: https://git.naxod.com/luca/videomator
+Summary: Open-source multi-track audio and video editor
+License: AGPL-3.0-only
+AuthorName: Naxod Lab
+AuthorEmail: lab@naxod.com
+WebSite: https://naxod.com/projects/videomator
 SourceCode: https://git.naxod.com/luca/videomator
 IssueTracker: https://git.naxod.com/luca/videomator/issues
+Donate:
+  - https://ko-fi.com/naxod
+Liberapay: Naxod
 Categories:
   - Multimedia
-  - Audio
-  - Video
 AutoName: Videomator
 ```

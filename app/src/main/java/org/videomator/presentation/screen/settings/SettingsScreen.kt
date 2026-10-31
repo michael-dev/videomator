@@ -1,5 +1,7 @@
 package org.videomator.presentation.screen.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -189,6 +191,7 @@ fun SettingsScreen(
                         onChannelsClick = { showChannelsDialog = true },
                         onClearCacheClick = { showClearCacheConfirm = true },
                         onResetClick = { showResetConfirm = true },
+                        onOpenLink = { url -> openUrl(context, url) },
                     )
                 }
 
@@ -265,6 +268,15 @@ fun SettingsScreen(
     }
 }
 
+/** Opens an external link (website, donate page, mailto) in the browser/mail app. */
+private fun openUrl(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: Exception) {
+        // No app available to handle the intent — fail silently
+    }
+}
+
 /**
  * Displays the settings content.
  */
@@ -280,6 +292,7 @@ private fun SettingsContent(
     onChannelsClick: () -> Unit,
     onClearCacheClick: () -> Unit,
     onResetClick: () -> Unit,
+    onOpenLink: (String) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -380,7 +393,31 @@ private fun SettingsContent(
             )
             InfoItem(
                 title = "License",
-                value = "GPL v3 or later"
+                value = "AGPL-3.0-only"
+            )
+        }
+
+        // Links & Support Section (website, donations, contact)
+        SettingsSection(title = "Links & Support") {
+            SettingItem(
+                title = "Website",
+                value = "naxod.com/projects/videomator",
+                onClick = { onOpenLink("https://naxod.com/projects/videomator") }
+            )
+            SettingItem(
+                title = "Donate — Liberapay",
+                value = "liberapay.com/Naxod",
+                onClick = { onOpenLink("https://liberapay.com/Naxod/") }
+            )
+            SettingItem(
+                title = "Donate — Ko-fi",
+                value = "ko-fi.com/naxod",
+                onClick = { onOpenLink("https://ko-fi.com/naxod") }
+            )
+            SettingItem(
+                title = "Contact",
+                value = "lab@naxod.com",
+                onClick = { onOpenLink("mailto:lab@naxod.com") }
             )
         }
     }

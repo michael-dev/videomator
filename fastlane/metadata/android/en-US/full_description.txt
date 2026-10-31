@@ -14,5 +14,10 @@ Features:
 
 No accounts, no network, no proprietary code: audio and video are processed entirely with the platform codecs (MediaExtractor / MediaCodec / MediaMuxer / AudioTrack / AudioRecord). All dependencies are free software (AndroidX, Kotlin coroutines, Gson).
 
-License: GPL v3 or later.
+License: AGPL-3.0-only.
 Source code: https://git.naxod.com/luca/videomator
+
+Links:
+- Website: https://naxod.com/projects/videomator
+- Contact: lab@naxod.com
+- Donate: https://liberapay.com/Naxod/ or https://ko-fi.com/naxod
