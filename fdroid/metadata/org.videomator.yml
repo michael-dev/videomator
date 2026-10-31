@@ -33,12 +33,11 @@ Builds:
     versionCode: 5
     commit: 8b29706b95274f884c8989ce0066e2b1d0f7bb3f
     timeout: 7200
-    subdir: .
     gradle:
       - yes
     output: app/build/outputs/apk/release/app-release-unsigned.apk
 
-MaintainerNotes: >-
-  First submission. No native code, no NDK required. Release APK is built by
-  R8 (assembleRelease); the unsigned APK is at the output path above and is
-  signed by F-Droid. Unit tests: ./gradlew :app:testDebugUnitTest (132 tests).
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags
+CurrentVersion: 0.6.0
+CurrentVersionCode: 5
