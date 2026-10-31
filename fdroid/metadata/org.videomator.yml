@@ -1,0 +1,44 @@
+Categories:
+  - Multimedia
+License: GPL-3.0-or-later
+AuthorName: Naxod Lab
+AuthorEmail: lab@naxod.com
+WebSite: https://git.naxod.com/luca/videomator
+SourceCode: https://git.naxod.com/luca/videomator
+IssueTracker: https://git.naxod.com/luca/videomator/issues
+Changelog: https://git.naxod.com/luca/videomator/-/tags
+
+Name: Videomator
+AutoName: Videomator
+Summary: Open-source multi-track audio and video editor
+Description: |-
+  Videomator is a free, open-source multi-track audio and video editor for
+  Android, built with Kotlin and Jetpack Compose. All processing happens
+  on-device using only Android platform codecs (MediaExtractor / MediaCodec /
+  MediaMuxer / AudioTrack) — no native libraries, no network, no accounts.
+
+  - Multi-track timeline: audio tracks plus video tracks with picture-in-picture overlays
+  - Non-destructive editing: trim, split, merge, duplicate, ripple delete, undo/redo
+  - Real-time playback of the whole mix, with live parameter changes while playing
+  - Clip effects: volume, pitch, speed, fades, one-tap presets; video rotate, flip, crop, brightness, contrast, saturation
+  - Microphone recording, timeline markers, A-B loop, metronome
+  - Export to MP4 (H.264 + AAC), WAV or M4A
+  - Projects saved as portable JSON with autosave
+
+RepoType: git
+Repo: https://git.naxod.com/luca/videomator.git
+
+Builds:
+  - versionName: 0.6.0
+    versionCode: 5
+    commit: 8b29706b95274f884c8989ce0066e2b1d0f7bb3f
+    timeout: 7200
+    subdir: .
+    gradle:
+      - yes
+    output: app/build/outputs/apk/release/app-release-unsigned.apk
+
+MaintainerNotes: >-
+  First submission. No native code, no NDK required. Release APK is built by
+  R8 (assembleRelease); the unsigned APK is at the output path above and is
+  signed by F-Droid. Unit tests: ./gradlew :app:testDebugUnitTest (132 tests).
