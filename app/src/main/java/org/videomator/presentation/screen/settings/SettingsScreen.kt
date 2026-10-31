@@ -401,8 +401,8 @@ private fun SettingsContent(
         SettingsSection(title = "Links & Support") {
             SettingItem(
                 title = "Website",
-                value = "naxod.com/projects/videomator",
-                onClick = { onOpenLink("https://naxod.com/projects/videomator") }
+                value = "naxod.com/videomator/",
+                onClick = { onOpenLink("https://naxod.com/videomator/") }
             )
             SettingItem(
                 title = "Donate — Liberapay",

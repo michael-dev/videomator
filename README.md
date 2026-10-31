@@ -51,7 +51,7 @@ Bug reports and feature requests: [issues](https://git.naxod.com/luca/videomator
 
 ## Links
 
-- Website: https://naxod.com/projects/videomator
+- Website: https://naxod.com/videomator/
 - Support: lab@naxod.com
 - Donate: [Liberapay](https://liberapay.com/Naxod/) · [Ko-fi](https://ko-fi.com/naxod)
 
@@ -67,7 +67,7 @@ Summary: Open-source multi-track audio and video editor
 License: AGPL-3.0-only
 AuthorName: Naxod Lab
 AuthorEmail: lab@naxod.com
-WebSite: https://naxod.com/projects/videomator
+WebSite: https://naxod.com/videomator/
 SourceCode: https://git.naxod.com/luca/videomator
 IssueTracker: https://git.naxod.com/luca/videomator/issues
 Donate:

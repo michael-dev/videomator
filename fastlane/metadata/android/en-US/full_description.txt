@@ -18,6 +18,6 @@ License: AGPL-3.0-only.
 Source code: https://git.naxod.com/luca/videomator
 
 Links:
-- Website: https://naxod.com/projects/videomator
+- Website: https://naxod.com/videomator/
 - Contact: lab@naxod.com
 - Donate: https://liberapay.com/Naxod/ or https://ko-fi.com/naxod
