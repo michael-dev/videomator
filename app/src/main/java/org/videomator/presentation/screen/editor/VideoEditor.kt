@@ -1,0 +1,1184 @@
+package org.videomator.presentation.screen.editor
+
+import android.graphics.Bitmap
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import org.videomator.data.engine.video.VideoPreviewPlayer
+import org.videomator.domain.model.audio.Project
+import org.videomator.domain.model.state.TimelineState
+import org.videomator.domain.model.video.VideoClip
+import org.videomator.domain.model.video.VideoPreset
+import org.videomator.domain.model.video.VideoTrack
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// ==========================================================================
+// Video preview (muted SurfaceView; audio comes from the mixer engine)
+// ==========================================================================
+
+/**
+ * The video preview area of the video editor.
+ *
+ * Shows the base-track clip under the playhead through a platform
+ * MediaPlayer attached to a SurfaceView. The player is always muted: the
+ * soundtrack is played by the AudioMixerEngine (audio tracks + video clip
+ * audio) on a single clock, so preview audio and video never drift.
+ *
+ * @param player The shared preview player (from the ViewModel)
+ * @param previewState What to show, derived from the playhead position
+ */
+@Composable
+fun VideoPreview(
+    player: VideoPreviewPlayer,
+    previewState: VideoPreviewState,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val surfaceView = remember { SurfaceView(context) }
+    val playerPositionMs by player.positionMs.collectAsState()
+    val playerVideoSize by player.videoSize.collectAsState()
+
+    // Display (post-rotation) aspect of the clip under the playhead
+    val displayRatio = if (previewState.displayWidth > 0 && previewState.displayHeight > 0) {
+        previewState.displayWidth.toFloat() / previewState.displayHeight.toFloat()
+    } else {
+        16f / 9f
+    }
+    val rotation = previewState.rotation
+    val swapsDimensions = rotation == 90 || rotation == 270
+
+    // If MediaPlayer already applied the rotation metadata, it reports the
+    // display (rotated) dimensions — in that case do not rotate again.
+    val playerAppliesRotation = playerVideoSize != null && swapsDimensions &&
+        playerVideoSize!!.first == previewState.displayHeight &&
+        playerVideoSize!!.second == previewState.displayWidth
+    val effectiveRotation = if (playerAppliesRotation) 0 else rotation
+    val effectiveSwaps = effectiveRotation == 90 || effectiveRotation == 270
+
+    // Container: a box with the display aspect, fitted within the available
+    // width and a 45%-of-screen max height, centered on a black background.
+    val maxWDp = (configuration.screenWidthDp - 16).coerceAtLeast(100)
+    val maxHDp = configuration.screenHeightDp * 0.45f
+    var containerW = maxWDp.toFloat()
+    var containerH = containerW / displayRatio
+    if (containerH > maxHDp) {
+        containerH = maxHDp
+        containerW = containerH * displayRatio
+    }
+
+    // The SurfaceView is laid out with the RAW frame aspect so MediaPlayer
+    // fills it exactly (no letterbox baked into the frame); the graphicsLayer
+    // then rotates/flips it into the display orientation. For 90/270 the raw
+    // aspect is the container swapped, so the child is laid out swapped and
+    // the rotation maps it exactly onto the container.
+    val childW = if (effectiveSwaps) containerH else containerW
+    val childH = if (effectiveSwaps) containerW else containerH
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(containerW.dp, containerH.dp)
+                .clip(RectangleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            AndroidView(
+                factory = { surfaceView },
+                modifier = Modifier
+                    .size(childW.dp, childH.dp)
+                    .graphicsLayer {
+                        rotationZ = effectiveRotation.toFloat()
+                        if (previewState.flipHorizontal) scaleX = -1f
+                        if (previewState.flipVertical) scaleY = -1f
+                    },
+            )
+        }
+
+        // Attach/detach the rendering surface with its lifecycle
+        DisposableEffect(surfaceView) {
+            val callback = object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    player.attachSurface(holder.surface)
+                }
+
+                override fun surfaceChanged(
+                    holder: SurfaceHolder,
+                    format: Int,
+                    width: Int,
+                    height: Int,
+                ) {
+                    // size changes are handled by the scaling mode
+                }
+
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    player.attachSurface(null)
+                }
+            }
+            surfaceView.holder.addCallback(callback)
+            onDispose {
+                surfaceView.holder.removeCallback(callback)
+                player.attachSurface(null)
+            }
+        }
+
+        // Load the clip under the playhead (and re-seek when it changes)
+        LaunchedEffect(previewState.clipPath) {
+            previewState.clipPath?.let { player.playClip(it, previewState.sourceMs) }
+        }
+
+        // Follow the transport play/pause state
+        LaunchedEffect(previewState.isPlaying) {
+            player.setPlaying(previewState.isPlaying)
+        }
+
+        // Scrub while paused: show the frame at the playhead
+        LaunchedEffect(previewState.sourceMs, previewState.isPlaying) {
+            if (!previewState.isPlaying && previewState.clipPath != null) {
+                player.seekTo(previewState.sourceMs)
+            }
+        }
+
+        // Drift correction while playing: re-sync when the player runs ahead/behind.
+        // Tight threshold (250 ms) so the preview stays glued to the playhead
+        // without visible jumps; larger jumps (user scrub while playing) are
+        // corrected on the next position tick.
+        LaunchedEffect(playerPositionMs, previewState.isPlaying) {
+            if (previewState.isPlaying && previewState.clipPath != null) {
+                val drift = abs(playerPositionMs - previewState.sourceMs)
+                if (drift > 250L) {
+                    player.seekTo(previewState.sourceMs)
+                }
+            }
+        }
+
+        // Overlay: gap indicator + play state
+        if (previewState.clipPath == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "No video at the playhead",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.7f),
+                )
+            }
+        }
+    }
+}
+
+// ==========================================================================
+// Video timeline area (video lanes + audio lanes)
+// ==========================================================================
+
+/** State of a cross-track video clip drag (long-press and drag). */
+private data class VideoClipDragState(
+    val clip: VideoClip,
+    val fromTrackId: Int,
+    val color: Long,
+    val xMs: Float,
+    val yPx: Float,
+)
+
+@Composable
+fun VideoTimelineArea(
+    project: Project,
+    viewModel: EditorViewModel,
+    timelineState: TimelineState,
+    selectedVideoTrackId: Int?,
+    selectedVideoClipIds: Set<String>,
+    selectedVideoDropPoint: Pair<Int, Long>?,
+    selectedTrackId: Int?,
+    selectedClipIds: Set<String>,
+    selectedDropPoint: Pair<Int, Long>?,
+    onVideoClipTap: (String) -> Unit,
+    onVideoLaneTap: (Int, Long) -> Unit,
+    onAudioClipTap: (String) -> Unit,
+    onAudioLaneTap: (Int, Long) -> Unit,
+    onEmptyTap: () -> Unit,
+    onImportVideoAt: (Int, Long) -> Unit,
+    onImportAudioAt: (Int, Long) -> Unit,
+    onSeek: (Long) -> Unit,
+    onTrackLongPress: (Int) -> Unit = {},
+) {
+    val density = LocalDensity.current
+    val hScroll = rememberScrollState()
+    val vScroll = rememberScrollState()
+
+    val dpPerMs: Float = TimelineState.BASE_DP_PER_SEC * timelineState.zoomLevel / 1000f
+    val pxPerMs: Float = dpPerMs * density.density
+
+    val contentWidthMs = maxOf(project.totalDurationMs + 3000L, 30000L)
+    val contentWidth = (contentWidthMs * dpPerMs).dp
+
+    val rulerHeight = 36.dp
+    val trackHeight = 76.dp
+    val headerWidth = 88.dp
+    val videoCount = project.videoTracks.size
+    val audioCount = project.tracks.size
+    val lanesHeight = (trackHeight.value * (videoCount + audioCount).coerceAtLeast(1)).dp
+    val laneHeightPx = with(density) { trackHeight.toPx() }
+
+    var viewportWidthPx by remember { mutableStateOf(0) }
+
+    var videoDrag by remember { mutableStateOf<VideoClipDragState?>(null) }
+    var audioDrag by remember { mutableStateOf<ClipDragState?>(null) }
+
+    // Adaptive zoom: fit the whole project until the user zooms manually
+    LaunchedEffect(project.id, viewportWidthPx) {
+        if (viewportWidthPx > 0 && viewModel.shouldAutoFit()) {
+            val viewportDp = with(density) { viewportWidthPx.toDp() }.value
+            viewModel.fitToContent(viewportDp)
+        }
+    }
+
+    // Scroll requests from the ViewModel (e.g. zoom-to-selection): each request
+    // fires once (keyed only on the request, so later zoom changes do not
+    // re-scroll to a stale position)
+    val scrollReq by viewModel.scrollToMs.collectAsState()
+    LaunchedEffect(scrollReq) {
+        val req = scrollReq ?: return@LaunchedEffect
+        val targetPx = (req.second * pxPerMs).toInt() - (40f * density.density).toInt()
+        hScroll.animateScrollTo(targetPx.coerceAtLeast(0))
+    }
+
+    fun snap(t: Long): Long {
+        if (!timelineState.snapToGrid) return t
+        // Snap to clip edges, playhead and origin when close, else to the grid
+        val edges = buildList {
+            add(0L)
+            add(viewModel.playheadMs.value) // read without subscribing (no recomposition)
+            project.allClips.forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
+            project.allVideoClips.forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
+        }
+        val thresholdMs = (12f * density.density) / pxPerMs
+        val nearest = edges.minByOrNull { kotlin.math.abs(it - t) }
+        if (nearest != null && kotlin.math.abs(nearest - t) <= thresholdMs) return nearest
+        if (timelineState.gridSizeMs > 0) {
+            return (t.toDouble() / timelineState.gridSizeMs).roundToInt() * timelineState.gridSizeMs
+        }
+        return t
+    }
+
+    fun endVideoClipDrag() {
+        val ds = videoDrag ?: return
+        videoDrag = null
+        if (project.videoTracks.isEmpty()) return
+        val targetLane = ((ds.yPx + laneHeightPx / 2) / laneHeightPx)
+            .roundToInt()
+            .coerceIn(0, project.videoTracks.lastIndex)
+        val targetTrackId = project.videoTracks[targetLane].id
+        val targetOffset = snap(ds.xMs.toLong()).coerceAtLeast(0)
+        if (targetTrackId == ds.fromTrackId && targetOffset == ds.clip.offsetMs) return
+        viewModel.moveVideoClipToTrack(ds.fromTrackId, targetTrackId, ds.clip.id, targetOffset)
+    }
+
+    fun endAudioClipDrag() {
+        val ds = audioDrag ?: return
+        audioDrag = null
+        if (project.tracks.isEmpty()) return
+        val targetLane = ((ds.yPx + laneHeightPx / 2) / laneHeightPx)
+            .roundToInt()
+            .coerceIn(0, project.tracks.lastIndex)
+        val targetTrackId = project.tracks[targetLane].id
+        val targetOffset = snap(ds.xMs.toLong()).coerceAtLeast(0)
+        if (targetTrackId == ds.fromTrackId && targetOffset == ds.clip.offsetMs) return
+        viewModel.moveClipToTrack(ds.fromTrackId, targetTrackId, ds.clip.id, targetOffset)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Ruler (synchronized with the lanes' horizontal scroll)
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.width(headerWidth).height(rulerHeight))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(rulerHeight)
+                    .horizontalScroll(hScroll)
+            ) {
+                RulerCanvas(
+                    widthDp = contentWidth,
+                    pxPerMs = pxPerMs,
+                    markers = project.markers,
+                    onSeek = onSeek,
+                    onMarkerTap = { id ->
+                        project.markers.find { it.id == id }?.let { viewModel.seekToMarker(it) }
+                    },
+                    onMarkerLongPress = { id -> viewModel.removeMarker(id) },
+                    onRangeSelect = { a, b -> viewModel.selectClipsInRange(a, b) }
+                )
+                // Playhead isolated in its own composable: only this line
+                // recomposes on playhead ticks, not the whole ruler/lanes
+                PlayheadLine(viewModel, pxPerMs, rulerHeight)
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Track headers (video lanes first, then audio lanes)
+            Column(
+                modifier = Modifier
+                    .width(headerWidth)
+                    .fillMaxHeight()
+                    .verticalScroll(vScroll)
+            ) {
+                project.videoTracks.forEach { track ->
+                    VideoTrackHeader(
+                        track = track,
+                        selected = track.id == selectedVideoTrackId,
+                        height = trackHeight,
+                        onToggleMute = { viewModel.toggleVideoTrackMute(track.id) },
+                        onSelect = { viewModel.selectVideoTrack(track.id) },
+                        onRemove = { viewModel.removeVideoTrack(track.id) },
+                    )
+                }
+                project.tracks.forEach { track ->
+                    TrackHeader(
+                        track = track,
+                        selected = track.id == selectedTrackId,
+                        height = trackHeight,
+                        onToggleMute = { viewModel.toggleTrackMute(track.id) },
+                        onToggleSolo = { viewModel.toggleTrackSolo(track.id) },
+                        onSelect = { viewModel.selectTrack(track.id) },
+                        onRemove = { viewModel.removeTrack(track.id) },
+                        onVolumeChange = { viewModel.setTrackVolume(track.id, it) },
+                        onLongPress = { onTrackLongPress(track.id) },
+                    )
+                }
+            }
+
+            // Lanes
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .onSizeChanged { viewportWidthPx = it.width }
+                    .horizontalScroll(hScroll)
+                    .verticalScroll(vScroll)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(contentWidth)
+                        .height(lanesHeight)
+                        // Tap on an empty lane area: select the drop point
+                        // (video lane -> video drop point, audio lane -> audio)
+                        .pointerInput(pxPerMs) {
+                            detectTapGestures { offset ->
+                                if (videoCount + audioCount == 0) {
+                                    onEmptyTap()
+                                } else {
+                                    val lane = (offset.y / laneHeightPx).toInt()
+                                        .coerceIn(0, videoCount + audioCount - 1)
+                                    val ms = snap((offset.x / pxPerMs).toLong().coerceAtLeast(0))
+                                    if (lane < videoCount) {
+                                        onVideoLaneTap(project.videoTracks[lane].id, ms)
+                                    } else {
+                                        onAudioLaneTap(project.tracks[lane - videoCount].id, ms)
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    Column {
+                        // Video lanes
+                        project.videoTracks.forEachIndexed { laneIndex, track ->
+                            VideoTrackLane(
+                                track = track,
+                                laneHeightPx = laneHeightPx,
+                                viewModel = viewModel,
+                                dpPerMs = dpPerMs,
+                                pxPerMs = pxPerMs,
+                                height = trackHeight,
+                                snapEnabled = timelineState.snapToGrid,
+                                gridSizeMs = timelineState.gridSizeMs,
+                                selectedClipIds = selectedVideoClipIds,
+                                dropPointMs = selectedVideoDropPoint
+                                    ?.takeIf { it.first == track.id }?.second,
+                                onImportAt = onImportVideoAt,
+                                onClipTap = onVideoClipTap,
+                                onClipSelect = { viewModel.selectVideoClip(it, false) },
+                                onClipDragStart = { clip ->
+                                    videoDrag = VideoClipDragState(
+                                        clip = clip,
+                                        fromTrackId = track.id,
+                                        color = track.color,
+                                        xMs = clip.offsetMs.toFloat(),
+                                        yPx = laneIndex * laneHeightPx,
+                                    )
+                                },
+                                onClipDragUpdate = { dxMs, dyPx ->
+                                    videoDrag = videoDrag?.let { ds ->
+                                        ds.copy(
+                                            xMs = (ds.xMs + dxMs).coerceAtLeast(0f),
+                                            yPx = (ds.yPx + dyPx).coerceIn(
+                                                -laneHeightPx / 2f,
+                                                laneHeightPx * (videoCount - 0.5f),
+                                            ),
+                                        )
+                                    }
+                                },
+                                onClipDragEnd = { endVideoClipDrag() },
+                                onClipDragCancel = { videoDrag = null },
+                            )
+                        }
+
+                        // Audio lanes (music / voiceover under the video)
+                        project.tracks.forEachIndexed { laneIndex, track ->
+                            TrackLane(
+                                track = track,
+                                laneIndex = videoCount + laneIndex,
+                                laneHeightPx = laneHeightPx,
+                                viewModel = viewModel,
+                                dpPerMs = dpPerMs,
+                                pxPerMs = pxPerMs,
+                                height = trackHeight,
+                                snapEnabled = timelineState.snapToGrid,
+                                gridSizeMs = timelineState.gridSizeMs,
+                                selectedClipIds = selectedClipIds,
+                                dropPointMs = selectedDropPoint
+                                    ?.takeIf { it.first == track.id }?.second,
+                                onImportAt = onImportAudioAt,
+                                onClipTap = onAudioClipTap,
+                                onClipSelect = { viewModel.selectClip(it, false) },
+                                onClipDragStart = { clip ->
+                                    audioDrag = ClipDragState(
+                                        clip = clip,
+                                        fromTrackId = track.id,
+                                        color = track.color,
+                                        xMs = clip.offsetMs.toFloat(),
+                                        yPx = (videoCount + laneIndex) * laneHeightPx,
+                                    )
+                                },
+                                onClipDragUpdate = { dxMs, dyPx ->
+                                    audioDrag = audioDrag?.let { ds ->
+                                        ds.copy(
+                                            xMs = (ds.xMs + dxMs).coerceAtLeast(0f),
+                                            yPx = (ds.yPx + dyPx).coerceIn(
+                                                videoCount * laneHeightPx - laneHeightPx / 2f,
+                                                laneHeightPx * (videoCount + audioCount - 0.5f),
+                                            ),
+                                        )
+                                    }
+                                },
+                                onClipDragEnd = { endAudioClipDrag() },
+                                onClipDragCancel = { audioDrag = null },
+                            )
+                        }
+                    }
+
+                    // Playhead line over the whole lanes area (+ auto-scroll
+                    // while playing, handled inside PlayheadLine)
+                    PlayheadLine(
+                        viewModel = viewModel,
+                        pxPerMs = pxPerMs,
+                        height = lanesHeight,
+                        followPlayhead = true,
+                        hScroll = hScroll,
+                        viewportWidthPx = viewportWidthPx,
+                    )
+
+                    // Ghost of a video clip being dragged across layers
+                    videoDrag?.let { ds ->
+                        val ghostWidth = (ds.clip.timelineDurationMs * dpPerMs).dp
+                        Box(
+                            modifier = Modifier
+                                .offset(
+                                    x = (ds.xMs * dpPerMs).dp,
+                                    y = with(density) { ds.yPx.toDp() },
+                                )
+                                .width(ghostWidth.coerceAtLeast(6.dp))
+                                .height(trackHeight - 8.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(ds.color).copy(alpha = 0.65f))
+                                .border(2.dp, Color.White, RoundedCornerShape(6.dp))
+                                .padding(4.dp)
+                        ) {
+                            Text(
+                                ds.clip.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Ghost of an audio clip being dragged
+                    audioDrag?.let { ds ->
+                        val ghostWidth = (ds.clip.timelineDurationMs * dpPerMs).dp
+                        Box(
+                            modifier = Modifier
+                                .offset(
+                                    x = (ds.xMs * dpPerMs).dp,
+                                    y = with(density) { ds.yPx.toDp() },
+                                )
+                                .width(ghostWidth.coerceAtLeast(6.dp))
+                                .height(trackHeight - 8.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(ds.color).copy(alpha = 0.65f))
+                                .border(2.dp, Color.White, RoundedCornerShape(6.dp))
+                                .padding(4.dp)
+                        ) {
+                            Text(
+                                ds.clip.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Empty project hint
+                    if (!project.hasClips) {
+                        Text(
+                            "Tap a \"+\" (on a video lane or in the top bar) to import video files",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF9E9E9E),
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 16.dp, top = 12.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==========================================================================
+// Video track header
+// ==========================================================================
+
+@Composable
+private fun VideoTrackHeader(
+    track: VideoTrack,
+    selected: Boolean,
+    height: Dp,
+    onToggleMute: () -> Unit,
+    onSelect: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val color = Color(track.color)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(if (selected) color.copy(alpha = 0.25f) else Color(0xFF232323))
+            .border(0.5.dp, Color(0xFF3A3A3A))
+            .clickable { onSelect() }
+            .padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            track.name,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            HeaderButton(
+                text = "M",
+                active = track.isMuted,
+                color = Color(0xFFE53935),
+                onClick = onToggleMute
+            )
+            if (track.isOverlay) {
+                Text(
+                    "PiP",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFB39DDB),
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(
+                Icons.Filled.Delete,
+                contentDescription = "Remove video track",
+                tint = Color(0xFF9E9E9E),
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable { onRemove() }
+            )
+            Text(
+                "${track.clips.size} clips",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF9E9E9E)
+            )
+        }
+    }
+}
+
+// ==========================================================================
+// Video track lane (clips as thumbnail filmstrips)
+// ==========================================================================
+
+@Composable
+private fun VideoTrackLane(
+    track: VideoTrack,
+    laneHeightPx: Float,
+    viewModel: EditorViewModel,
+    dpPerMs: Float,
+    pxPerMs: Float,
+    height: Dp,
+    snapEnabled: Boolean,
+    gridSizeMs: Long,
+    selectedClipIds: Set<String>,
+    dropPointMs: Long?,
+    onImportAt: (Int, Long) -> Unit,
+    onClipTap: (String) -> Unit,
+    onClipSelect: (String) -> Unit,
+    onClipDragStart: (VideoClip) -> Unit,
+    onClipDragUpdate: (Float, Float) -> Unit,
+    onClipDragEnd: () -> Unit,
+    onClipDragCancel: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(if (track.id % 2 == 0) Color(0xFF1D1D1D) else Color(0xFF212121))
+            .border(0.5.dp, Color(0xFF2E2E2E))
+    ) {
+        track.clips.forEach { clip ->
+            VideoClipBlock(
+                clip = clip,
+                track = track,
+                viewModel = viewModel,
+                dpPerMs = dpPerMs,
+                pxPerMs = pxPerMs,
+                height = height,
+                snapEnabled = snapEnabled,
+                gridSizeMs = gridSizeMs,
+                selected = selectedClipIds.contains(clip.id),
+                onClipTap = onClipTap,
+                onClipSelect = onClipSelect,
+                onClipDragStart = onClipDragStart,
+                onClipDragUpdate = onClipDragUpdate,
+                onClipDragEnd = onClipDragEnd,
+                onClipDragCancel = onClipDragCancel,
+            )
+        }
+
+        // Drop-point marker: where the next video import will land
+        if (dropPointMs != null) {
+            Box(
+                modifier = Modifier
+                    .offset(x = (dropPointMs * dpPerMs).dp)
+                    .width(2.dp)
+                    .height(height)
+                    .background(Color(0xFFFFB300))
+            )
+        }
+
+        // "+" affordance for this lane, on the left edge
+        Box(
+            modifier = Modifier
+                .offset(x = 4.dp)
+                .align(Alignment.CenterStart)
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f))
+                .clickable { onImportAt(track.id, 0L) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = "Import video here",
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+// ==========================================================================
+// Video clip block with thumbnail filmstrip, move and edge-trim gestures
+// ==========================================================================
+
+@Composable
+private fun VideoClipBlock(
+    clip: VideoClip,
+    track: VideoTrack,
+    viewModel: EditorViewModel,
+    dpPerMs: Float,
+    pxPerMs: Float,
+    height: Dp,
+    snapEnabled: Boolean,
+    gridSizeMs: Long,
+    selected: Boolean,
+    onClipTap: (String) -> Unit,
+    onClipSelect: (String) -> Unit,
+    onClipDragStart: (VideoClip) -> Unit,
+    onClipDragUpdate: (Float, Float) -> Unit,
+    onClipDragEnd: () -> Unit,
+    onClipDragCancel: () -> Unit,
+) {
+    val trackColor = Color(track.color)
+
+    // Live local state while dragging (committed to the ViewModel on drag end)
+    var offsetMs by remember(clip.id, clip.offsetMs) { mutableStateOf(clip.offsetMs) }
+    var startTrimMs by remember(clip.id, clip.startTrimMs) { mutableStateOf(clip.startTrimMs) }
+    var endTrimMs by remember(clip.id, clip.endTrimMs) {
+        mutableStateOf(if (clip.endTrimMs > clip.startTrimMs) clip.endTrimMs else clip.durationMs)
+    }
+
+    val visibleDurMs = ((endTrimMs - startTrimMs) / clip.speed.coerceAtLeast(0.05f)).toLong()
+    val widthDp = (visibleDurMs * dpPerMs).dp
+
+    // Thumbnails (loaded async by the ViewModel; version bump redraws)
+    val version by viewModel.thumbnailVersion.collectAsState()
+    LaunchedEffect(clip.id, clip.uri, version) {
+        val visible = clip.effectiveDurationMs.coerceAtLeast(1L)
+        viewModel.loadThumbnailAsync(clip, clip.startTrimMs)
+        viewModel.loadThumbnailAsync(clip, clip.startTrimMs + visible / 2)
+        viewModel.loadThumbnailAsync(clip, (clip.endTrimMs - 1).coerceAtLeast(clip.startTrimMs))
+    }
+    val thumbStart: Bitmap? = viewModel.getThumbnail(clip, clip.startTrimMs)
+    val thumbMid: Bitmap? = viewModel.getThumbnail(clip, clip.startTrimMs + clip.effectiveDurationMs / 2)
+    val thumbEnd: Bitmap? = viewModel.getThumbnail(clip, (clip.endTrimMs - 1).coerceAtLeast(clip.startTrimMs))
+
+    fun snap(t: Long): Long =
+        if (snapEnabled && gridSizeMs > 0) {
+            (t.toDouble() / gridSizeMs).roundToInt() * gridSizeMs
+        } else {
+            t
+        }
+
+    Box(
+        modifier = Modifier
+            .offset(x = (offsetMs * dpPerMs).dp)
+            .width(widthDp.coerceAtLeast(6.dp))
+            .height(height - 8.dp)
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(trackColor.copy(alpha = if (selected) 0.95f else 0.7f))
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) Color.White else trackColor,
+                shape = RoundedCornerShape(6.dp)
+            )
+            .pointerInput(clip.id, pxPerMs) {
+                detectTapGestures(
+                    onTap = { onClipTap(clip.id) },
+                    onLongPress = { onClipSelect(clip.id) }
+                )
+            }
+            .pointerInput(clip.id, pxPerMs) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        onClipSelect(clip.id)
+                        onClipDragStart(clip)
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onClipDragUpdate(dragAmount.x / pxPerMs, dragAmount.y)
+                    },
+                    onDragEnd = { onClipDragEnd() },
+                    onDragCancel = { onClipDragCancel() }
+                )
+            }
+    ) {
+        // Thumbnail filmstrip (falls back to a flat color while loading)
+        Row(modifier = Modifier.fillMaxSize()) {
+            listOfNotNull(thumbStart, thumbMid, thumbEnd)
+                .ifEmpty { listOf<Bitmap?>(null) }
+                .forEach { bmp ->
+                    if (bmp != null) {
+                        Image(
+                            painter = BitmapPainter(bmp.asImageBitmap()),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color.Black.copy(alpha = 0.35f))
+                        )
+                    }
+                }
+        }
+
+        // Dark scrim so the text stays readable over the thumbnails
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.30f))
+        )
+
+        // Info overlay
+        Column(modifier = Modifier.padding(start = 4.dp, top = 2.dp)) {
+            Text(
+                clip.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width((widthDp - 8.dp).coerceAtLeast(2.dp))
+            )
+            val badges = buildList {
+                if (abs(clip.volume - 1f) > 0.01f) add("V${(clip.volume * 100).roundToInt()}%")
+                if (abs(clip.speed - 1f) > 0.01f) add(String.format(Locale.US, "%.2fx", clip.speed))
+                if (clip.rotation != 0) add("R${clip.normalizedRotation}°")
+                if (clip.flipHorizontal) add("FH")
+                if (clip.flipVertical) add("FV")
+                if (clip.fadeInMs > 0) add("IN")
+                if (clip.fadeOutMs > 0) add("OUT")
+                if (clip.opacity < 1f) add("OP${(clip.opacity * 100).roundToInt()}%")
+                if (clip.brightness != 0f || clip.contrast != 1f || clip.saturation != 1f) add("FX")
+                if (clip.cropX != 0f || clip.cropY != 0f || clip.cropW != 1f || clip.cropH != 1f) add("CR")
+            }
+            if (badges.isNotEmpty()) {
+                Text(
+                    badges.joinToString(" "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.9f),
+                    maxLines = 1
+                )
+            }
+        }
+
+        // Edge trim handles (visible when selected)
+        if (selected) {
+            TrimHandle(
+                modifier = Modifier.align(Alignment.CenterStart),
+                pxPerMs = pxPerMs,
+                onDrag = { dxMs ->
+                    val speed = clip.speed.coerceAtLeast(0.05f)
+                    var dt = dxMs
+                    val maxLeft = -(startTrimMs / speed)
+                    val maxRight = (endTrimMs - VideoClip.MIN_VISIBLE_MS - startTrimMs) / speed
+                    dt = dt.coerceIn(maxLeft, maxRight)
+                    dt = ((offsetMs + dt).coerceAtLeast(0f)) - offsetMs
+                    offsetMs += dt.toLong()
+                    startTrimMs += (dt * speed).toLong()
+                },
+                onDragEnd = {
+                    viewModel.trimVideoClipStartEdge(
+                        track.id, clip.id, snap(offsetMs).coerceAtLeast(0), startTrimMs
+                    )
+                }
+            )
+            TrimHandle(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                pxPerMs = pxPerMs,
+                onDrag = { dxMs ->
+                    val speed = clip.speed.coerceAtLeast(0.05f)
+                    var dt = dxMs
+                    val maxLeft = -((endTrimMs - VideoClip.MIN_VISIBLE_MS - startTrimMs) / speed)
+                    val maxRight = (clip.durationMs - endTrimMs) / speed
+                    dt = dt.coerceIn(maxLeft, maxRight)
+                    endTrimMs += (dt * speed).toLong()
+                },
+                onDragEnd = {
+                    viewModel.trimVideoClipEndEdge(track.id, clip.id, endTrimMs)
+                }
+            )
+        }
+    }
+}
+
+// ==========================================================================
+// Video clip settings bottom sheet
+// ==========================================================================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VideoClipSettingsSheet(
+    viewModel: EditorViewModel,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val selectedClipIds by viewModel.selectedVideoClipIds.collectAsState()
+    val uiState by viewModel.uiState.collectAsState()
+    val loaded = uiState as? EditorUiState.Loaded
+    val clip = loaded?.project?.allVideoClips?.firstOrNull { selectedClipIds.contains(it.id) }
+        ?: run { onDismiss(); return }
+    val isOverlay = loaded?.project?.findVideoClip(clip.id)?.first?.isOverlay == true
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text(
+                clip.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "${formatTimeMs(clip.timelineDurationMs)} • ${selectedClipIds.size} selected" +
+                    if (isOverlay) " • overlay (PiP)" else "",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+
+            // Rotate + flips
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = { viewModel.rotateSelectedVideoClips() }) {
+                    Text("Rotate 90°")
+                }
+                OutlinedButton(onClick = { viewModel.toggleSelectedVideoClipsFlipHorizontal() }) {
+                    Text(if (clip.flipHorizontal) "Flip H (on)" else "Flip H")
+                }
+                OutlinedButton(onClick = { viewModel.toggleSelectedVideoClipsFlipVertical() }) {
+                    Text(if (clip.flipVertical) "Flip V (on)" else "Flip V")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            SettingSlider(
+                label = "Volume",
+                valueText = "${(clip.volume * 100).roundToInt()}%",
+                value = clip.volume,
+                range = 0f..VideoClip.MAX_VOLUME,
+                onCommit = { viewModel.setSelectedVideoClipsVolume(it) }
+            )
+            SettingSlider(
+                label = "Speed",
+                valueText = String.format(Locale.US, "%.2fx", clip.speed),
+                value = clip.speed,
+                range = VideoClip.MIN_SPEED..VideoClip.MAX_SPEED,
+                onCommit = { viewModel.setSelectedVideoClipsSpeed(it) }
+            )
+            SettingSlider(
+                label = "Fade in",
+                valueText = String.format(Locale.US, "%.1fs", clip.fadeInMs / 1000f),
+                value = clip.fadeInMs.toFloat(),
+                range = 0f..5000f,
+                onCommit = { viewModel.setSelectedVideoClipsFadeIn(it.toLong()) }
+            )
+            SettingSlider(
+                label = "Fade out",
+                valueText = String.format(Locale.US, "%.1fs", clip.fadeOutMs / 1000f),
+                value = clip.fadeOutMs.toFloat(),
+                range = 0f..5000f,
+                onCommit = { viewModel.setSelectedVideoClipsFadeOut(it.toLong()) }
+            )
+            SettingSlider(
+                label = "Brightness",
+                valueText = String.format(Locale.US, "%+.2f", clip.brightness),
+                value = clip.brightness,
+                range = -1f..1f,
+                onCommit = { viewModel.setSelectedVideoClipsBrightness(it) }
+            )
+            SettingSlider(
+                label = "Contrast",
+                valueText = String.format(Locale.US, "%.2fx", clip.contrast),
+                value = clip.contrast,
+                range = 0f..2f,
+                onCommit = { viewModel.setSelectedVideoClipsContrast(it) }
+            )
+            SettingSlider(
+                label = "Saturation",
+                valueText = String.format(Locale.US, "%.2fx", clip.saturation),
+                value = clip.saturation,
+                range = 0f..2f,
+                onCommit = { viewModel.setSelectedVideoClipsSaturation(it) }
+            )
+
+            // One-tap color presets, applied to every selected clip
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Presets",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VideoPreset.VIDEO.forEach { preset ->
+                    AssistChip(
+                        text = preset.label,
+                        onClick = { viewModel.applyVideoPresetToSelected(preset) }
+                    )
+                }
+            }
+
+            // Crop window over the source frame (normalized 0..1)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Crop (source frame)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            SettingSlider(
+                label = "Left",
+                valueText = String.format(Locale.US, "%.2f", clip.cropX),
+                value = clip.cropX,
+                range = 0f..1f,
+                onCommit = { viewModel.setSelectedVideoClipsCrop(it, clip.cropY, clip.cropW, clip.cropH) }
+            )
+            SettingSlider(
+                label = "Top",
+                valueText = String.format(Locale.US, "%.2f", clip.cropY),
+                value = clip.cropY,
+                range = 0f..1f,
+                onCommit = { viewModel.setSelectedVideoClipsCrop(clip.cropX, it, clip.cropW, clip.cropH) }
+            )
+            SettingSlider(
+                label = "Width",
+                valueText = String.format(Locale.US, "%.2f", clip.cropW),
+                value = clip.cropW,
+                // The window must stay inside the frame: max width = 1 - Left
+                range = 0.05f..(1f - clip.cropX).coerceAtLeast(0.05f),
+                onCommit = { viewModel.setSelectedVideoClipsCrop(clip.cropX, clip.cropY, it, clip.cropH) }
+            )
+            SettingSlider(
+                label = "Height",
+                valueText = String.format(Locale.US, "%.2f", clip.cropH),
+                value = clip.cropH,
+                range = 0.05f..(1f - clip.cropY).coerceAtLeast(0.05f),
+                onCommit = { viewModel.setSelectedVideoClipsCrop(clip.cropX, clip.cropY, clip.cropW, it) }
+            )
+
+            // Overlay (PiP) controls
+            if (isOverlay) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Overlay (picture-in-picture)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                SettingSlider(
+                    label = "Opacity",
+                    valueText = "${(clip.opacity * 100).roundToInt()}%",
+                    value = clip.opacity,
+                    range = 0f..1f,
+                    onCommit = { viewModel.setSelectedVideoClipsOpacity(it) }
+                )
+                SettingSlider(
+                    label = "Size",
+                    valueText = "${(clip.overlayScale * 100).roundToInt()}%",
+                    value = clip.overlayScale,
+                    range = VideoClip.MIN_OVERLAY_SCALE..VideoClip.MAX_OVERLAY_SCALE,
+                    onCommit = { viewModel.setSelectedVideoClipsOverlayScale(it) }
+                )
+                SettingSlider(
+                    label = "Position X",
+                    valueText = String.format(Locale.US, "%.2f", clip.posX),
+                    value = clip.posX,
+                    range = 0f..1f,
+                    onCommit = { viewModel.setSelectedVideoClipsPosX(it) }
+                )
+                SettingSlider(
+                    label = "Position Y",
+                    valueText = String.format(Locale.US, "%.2f", clip.posY),
+                    value = clip.posY,
+                    range = 0f..1f,
+                    onCommit = { viewModel.setSelectedVideoClipsPosY(it) }
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = { viewModel.splitSelectedVideoAtPlayhead() }) {
+                    Text("Split")
+                }
+                OutlinedButton(onClick = { viewModel.duplicateSelectedVideoClips() }) {
+                    Text("Duplicate")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = { viewModel.resetSelectedVideoClips() }) {
+                    Text("Reset")
+                }
+                OutlinedButton(onClick = onDelete) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}

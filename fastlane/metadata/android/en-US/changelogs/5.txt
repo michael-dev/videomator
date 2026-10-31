@@ -1,0 +1,8 @@
+v0.6.0 — Pro editing and reliability:
+- Timeline markers, A-B loop playback, metronome with project tempo
+- Stereo pan per track, track settings sheet (rename/volume/pan/mute/solo)
+- Range select on the ruler, nudge arrows, split-all at playhead, zoom-to-selection
+- Snap to clip edges/playhead in addition to the adaptive grid
+- Export quality presets (H.264/AAC bitrate), project search/sort/thumbnails
+- Undo/redo, ripple delete, multi-import, microphone recording, clip presets
+- Atomic project saves, cancellable exports, temp cleanup, throttled playhead rendering

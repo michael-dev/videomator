@@ -1,0 +1,2188 @@
+package org.videomator.presentation.screen.editor
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import android.graphics.Bitmap
+import org.videomator.data.di.AppModule
+import org.videomator.data.engine.playback.AudioPcmCache
+import org.videomator.data.engine.playback.AudioMixerEngine
+import org.videomator.data.engine.playback.M4aEncoder
+import org.videomator.data.engine.playback.WavEncoder
+import org.videomator.data.engine.playback.WavHeader
+import org.videomator.data.engine.video.VideoPreviewPlayer
+import org.videomator.domain.model.audio.ClipPreset
+import org.videomator.domain.model.audio.Project
+import org.videomator.domain.model.audio.Track
+import org.videomator.domain.model.audio.TrackClip
+import org.videomator.domain.model.state.PlaybackState
+import org.videomator.domain.model.state.ProcessingState
+import org.videomator.domain.model.state.ProjectHistory
+import org.videomator.domain.model.state.TimelineMarker
+import org.videomator.domain.model.state.TimelineState
+import org.videomator.domain.model.video.VideoClip
+import org.videomator.domain.model.video.VideoPreset
+import org.videomator.domain.model.video.VideoResolution
+import org.videomator.domain.model.video.VideoTrack
+import org.videomator.domain.repository.ProjectRepository
+import org.videomator.domain.usecase.project.ImportAudioUseCase
+import org.videomator.domain.usecase.video.ImportVideoUseCase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+/**
+ * Editor ViewModel for the main audio editing screen.
+ *
+ * Backed by the real-time [AudioMixerEngine]: every editing operation is
+ * non-destructive (model-level) and is heard immediately during playback.
+ *
+ * @property initialProjectId ID of a saved project to load (null = new project)
+ */
+class EditorViewModel(
+    private val initialProjectId: String? = null,
+    private val appModule: AppModule = AppModule,
+    private val projectRepository: ProjectRepository = AppModule.projectRepository,
+) : ViewModel() {
+
+    companion object {
+        private const val TAG = "EditorViewModel"
+    }
+
+    // Real-time audio engine
+    private val mixer: AudioMixerEngine = appModule.audioMixerEngine
+    private val pcmCache: AudioPcmCache = appModule.audioPcmCache
+
+    // Video engine (preview player + thumbnail cache)
+    val videoPreviewPlayer: VideoPreviewPlayer get() = appModule.videoPreviewPlayer
+    private val thumbnailCache get() = appModule.videoThumbnailCache
+
+    // Use cases
+    private val importAudioUseCase: ImportAudioUseCase = appModule.importAudioUseCase
+    private val importVideoUseCase: ImportVideoUseCase = appModule.importVideoUseCase
+
+    // State management
+    private val _uiState = MutableStateFlow<EditorUiState>(EditorUiState.Loading)
+    val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
+
+    private val _processingState = MutableStateFlow<ProcessingState>(ProcessingState.Idle)
+    val processingState: StateFlow<ProcessingState> = _processingState.asStateFlow()
+
+    private val _timelineState = MutableStateFlow(TimelineState())
+    val timelineState: StateFlow<TimelineState> = _timelineState.asStateFlow()
+
+    /** Real playback state, straight from the mixing engine. */
+    val playbackState: StateFlow<PlaybackState> = mixer.playbackState
+
+    /**
+     * Playhead position for the UI, throttled to ~30 fps while playing (the
+     * engine emits at ~43 Hz; recomposing the whole timeline per tick would
+     * waste frames). Emitted immediately when paused/seeking, so scrubbing
+     * stays responsive.
+     */
+    private val _playheadUi = MutableStateFlow(0L)
+    val playheadMs: StateFlow<Long> = _playheadUi.asStateFlow()
+
+    // Selection state
+    private val _selectedTrackId = MutableStateFlow<Int?>(null)
+    val selectedTrackId: StateFlow<Int?> = _selectedTrackId.asStateFlow()
+
+    private val _selectedClipIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedClipIds: StateFlow<Set<String>> = _selectedClipIds.asStateFlow()
+
+    /**
+     * Selected drop point (track id + timeline position) for the next import:
+     * set by tapping an empty area of a track lane, consumed by the top "+".
+     */
+    private val _selectedDropPoint = MutableStateFlow<Pair<Int, Long>?>(null)
+    val selectedDropPoint: StateFlow<Pair<Int, Long>?> = _selectedDropPoint.asStateFlow()
+
+    // Video selection state (independent from the audio selection)
+    private val _selectedVideoTrackId = MutableStateFlow<Int?>(null)
+    val selectedVideoTrackId: StateFlow<Int?> = _selectedVideoTrackId.asStateFlow()
+
+    private val _selectedVideoClipIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedVideoClipIds: StateFlow<Set<String>> = _selectedVideoClipIds.asStateFlow()
+
+    /** Drop point (video track id + timeline position) for the next video import. */
+    private val _selectedVideoDropPoint = MutableStateFlow<Pair<Int, Long>?>(null)
+    val selectedVideoDropPoint: StateFlow<Pair<Int, Long>?> = _selectedVideoDropPoint.asStateFlow()
+
+    /**
+     * What the video preview should show: the base-track clip under the
+     * playhead, its source position and the transport state. The preview
+     * player is muted; audio always comes from the mixer (single clock).
+     */
+    private val _previewState = MutableStateFlow(VideoPreviewState.EMPTY)
+    val previewState: StateFlow<VideoPreviewState> = _previewState.asStateFlow()
+
+    /** Bumped whenever a new thumbnail is ready (re-renders the timeline). */
+    private val _thumbnailVersion = MutableStateFlow(0)
+    val thumbnailVersion: StateFlow<Int> = _thumbnailVersion.asStateFlow()
+
+    /** Thumbnails ready to draw, keyed by "clipId|timeMs|width". */
+    private val thumbnailBitmaps = mutableMapOf<String, Bitmap>()
+    private var thumbnailJob: Job? = null
+
+    /** True when the current project has unsaved changes. */
+    private val _isDirty = MutableStateFlow(false)
+    val isDirty: StateFlow<Boolean> = _isDirty.asStateFlow()
+
+    /** Whether the timeline draws clip waveforms (app setting, reactive). */
+    val showWaveforms: StateFlow<Boolean> =
+        appModule.appSettingsRepository.waveformsEnabledFlow
+
+    // Undo/redo history of project snapshots (the model is immutable-by-copy)
+    private val history = ProjectHistory()
+
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
+    private fun refreshHistoryFlags() {
+        _canUndo.value = history.canUndo
+        _canRedo.value = history.canRedo
+    }
+
+    /** Restores the previous project state (undo). */
+    fun undo() {
+        val current = currentProject ?: return
+        val previous = history.undo(current) ?: return
+        publishInternal(previous, markDirty = true, recordHistory = false)
+    }
+
+    /** Re-applies the last undone state (redo). */
+    fun redo() {
+        val current = currentProject ?: return
+        val next = history.redo(current) ?: return
+        publishInternal(next, markDirty = true, recordHistory = false)
+    }
+
+    /** One-shot user messages (import done, save done, ...). */
+    private val _messages = MutableStateFlow<String?>(null)
+    val messages: StateFlow<String?> = _messages.asStateFlow()
+
+    /** Clears the current one-shot message. */
+    fun consumeMessage() {
+        _messages.value = null
+    }
+
+    private var currentProject: Project? = null
+    private var prepareJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            loadInitialProject()
+        }
+        // Keep the visible playhead in sync with the engine position.
+        // NOTE: _timelineState is NOT updated per tick (its playheadPositionMs
+        // is unused by the UI); only the throttled playhead flow and the video
+        // preview are, so playback does not recompose the whole timeline.
+        viewModelScope.launch {
+            var lastUiEmit = 0L
+            mixer.positionMs.collect { pos ->
+                // A-B loop: jump back to the loop start when the end is reached
+                val loop = _loopRange.value
+                if (loop != null && mixer.isPlaying && pos >= loop.second) {
+                    mixer.seekTo(loop.first)
+                    return@collect
+                }
+                updatePreviewState(pos)
+                val now = System.currentTimeMillis()
+                if (!mixer.isPlaying || now - lastUiEmit >= 33L) {
+                    _playheadUi.value = pos
+                    lastUiEmit = now
+                }
+            }
+        }
+    }
+
+    /**
+     * Loads the initial project (by ID) or creates a new one.
+     */
+    private suspend fun loadInitialProject() {
+        _uiState.value = EditorUiState.Loading
+        try {
+            val project: Project? = if (initialProjectId != null) {
+                val result = projectRepository.loadProject(initialProjectId)
+                val loaded = result.getOrNull()
+                if (loaded == null) {
+                    val cause = result.errorOrNull()?.userMessage() ?: "unknown error"
+                    Log.e(TAG, "Cannot load project $initialProjectId: $cause")
+                    _uiState.value = EditorUiState.Error("Project not found: $initialProjectId")
+                    return
+                }
+                loaded
+            } else {
+                null
+            }
+            var p = project ?: Project(name = "Untitled Project")
+            // Sanitize: resolve any overlapping clips (e.g. projects edited
+            // with older app versions that allowed overlaps).
+            p = p.copy(tracks = p.tracks.map { it.withoutOverlaps() })
+            history.clear()
+            publish(p, markDirty = false)
+            // Apply the user's default snap-to-grid for this session, with the
+            // adaptive grid matching the initial zoom
+            val z = _timelineState.value.zoomLevel
+            _timelineState.value = _timelineState.value.copy(
+                snapToGrid = appModule.appSettingsRepository.getSnapToGridDefault(),
+                gridSizeMs = TimelineState.gridSizeForZoom(z),
+            )
+            // Restore the metronome preference for this session
+            appModule.metronome.setEnabled(
+                appModule.appSettingsRepository.getMetronomeEnabled(),
+                p.tempo,
+            )
+            prepareProjectAsync(p)
+        } catch (e: Exception) {
+            _uiState.value = EditorUiState.Error(e.message ?: "Failed to load project")
+        }
+    }
+
+    /**
+     * Publishes a new project snapshot to the UI and to the mixer,
+     * then schedules a debounced autosave. The previous snapshot is pushed
+     * onto the undo history.
+     */
+    private fun publish(project: Project, markDirty: Boolean = true) {
+        publishInternal(project, markDirty, recordHistory = true)
+    }
+
+    private fun publishInternal(project: Project, markDirty: Boolean, recordHistory: Boolean) {
+        if (recordHistory && currentProject != null) {
+            history.record(currentProject!!)
+        }
+        currentProject = project
+        // Drop selected ids that no longer exist (delete, undo, track removal...)
+        val liveIds = project.allClips.map { it.id }.toSet() +
+            project.allVideoClips.map { it.id }.toSet()
+        _selectedClipIds.value = _selectedClipIds.value.intersect(liveIds)
+        _selectedVideoClipIds.value = _selectedVideoClipIds.value.intersect(liveIds)
+        _uiState.value = EditorUiState.Loaded(project)
+        mixer.updateProject(project)
+        appModule.metronome.setBpm(project.tempo)
+        if (markDirty) _isDirty.value = true
+        refreshHistoryFlags()
+        updatePreviewState(mixer.positionMs.value)
+        scheduleAutosave()
+    }
+
+    /** Debounced autosave so edits survive app restarts without manual saving. */
+    private var autosaveJob: Job? = null
+
+    /** The running long operation (export / merge), if any — cancellable. */
+    private var processingJob: Job? = null
+
+    /**
+     * Cancels the running long operation (export, merge). The render loops
+     * check the coroutine context, so cancellation stops the work promptly.
+     */
+    fun cancelProcessing() {
+        processingJob?.cancel()
+        processingJob = null
+        _processingState.value = ProcessingState.Idle
+        _messages.value = "Operation cancelled"
+    }
+
+    private fun scheduleAutosave() {
+        // Autosave can be disabled in Settings (manual save still works)
+        if (!appModule.appSettingsRepository.getAutosaveEnabled()) return
+        autosaveJob?.cancel()
+        autosaveJob = viewModelScope.launch {
+            delay(800)
+            val project = currentProject ?: return@launch
+            val savedPath = projectRepository.saveProject(project).getOrNull()
+            if (savedPath != null) {
+                if (project.filePath == null) {
+                    // Remember the file path without republishing (avoid loops)
+                    currentProject = project.copy(filePath = savedPath)
+                }
+                _isDirty.value = false
+                ensureProjectThumbnail(project)
+            }
+        }
+    }
+
+    /**
+     * Generates the project card thumbnail (first frame of the base video
+     * clip) once, and stores its path on the project without republishing
+     * (avoids autosave loops). Used by the project list.
+     */
+    private fun ensureProjectThumbnail(project: Project) {
+        if (!project.hasVideoClips || project.thumbnailPath != null) return
+        val clip = project.baseVideoTrack?.clips?.firstOrNull() ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val bmp = thumbnailCache.getThumbnail(clip, 0L, 320) ?: return@launch
+                val dir = File(appModule.appContext.filesDir, "thumbs").apply { mkdirs() }
+                val file = File(dir, "project_${project.id}.jpg")
+                java.io.FileOutputStream(file).use { os ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, os)
+                }
+                bmp.recycle()
+                if (currentProject?.id == project.id) {
+                    currentProject = currentProject?.copy(thumbnailPath = file.absolutePath)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Project thumbnail failed", e)
+            }
+        }
+    }
+
+    /**
+     * Decodes all clips (and pitch buffers) in the background so that
+     * playback starts without delay. Video clips are decoded too: their
+     * soundtracks are mixed by the same engine.
+     */
+    private fun prepareProjectAsync(project: Project) {
+        prepareJob?.cancel()
+        prepareJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                pcmCache.prepareProject(
+                    project.allClips + project.allVideoClips.map { it.asAudioClip() },
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Error preparing clips", e)
+            }
+        }
+    }
+
+    /** Gets the current project. */
+    fun getCurrentProject(): Project? = currentProject
+
+    // ====================================================================
+    // PROJECT MANAGEMENT
+    // ====================================================================
+
+    /**
+     * Saves the current project (JSON) and reports the file path.
+     */
+    fun saveProject(onResult: (String?) -> Unit) {
+        val project = currentProject ?: run { onResult(null); return }
+        viewModelScope.launch {
+            val result = projectRepository.saveProject(project)
+            val path = result.getOrNull()
+            if (path != null) {
+                // Only the filePath changes: do not record an undo snapshot
+                publishInternal(project.copy(filePath = path), markDirty = false, recordHistory = false)
+                _isDirty.value = false
+                ensureProjectThumbnail(project)
+            }
+            onResult(path)
+        }
+    }
+
+    /** Creates a new empty project. */
+    fun newProject() {
+        viewModelScope.launch {
+            mixer.stop()
+            history.clear()
+            refreshHistoryFlags()
+            publish(Project(name = "Untitled Project"), markDirty = false)
+            _selectedTrackId.value = null
+            _selectedClipIds.value = emptySet()
+            _timelineState.value = TimelineState()
+        }
+    }
+
+    // ====================================================================
+    // PROJECT SETTINGS (rename, video output resolution / frame rate)
+    // ====================================================================
+
+    /** Renames the current project (blank input keeps the current name). */
+    fun renameProject(newName: String) {
+        val project = currentProject ?: return
+        val name = newName.trim().ifEmpty { project.name }
+        if (name == project.name) return
+        publish(project.copy(name = name))
+    }
+
+    /** Sets the video export resolution (null = keep the source resolution). */
+    fun setProjectResolution(resolution: VideoResolution?) {
+        val project = currentProject ?: return
+        if (project.resolution == resolution) return
+        publish(project.copy(resolution = resolution))
+    }
+
+    /** Sets the video export frame rate (clamped to 1..60 fps). */
+    fun setProjectFrameRate(fps: Int) {
+        val project = currentProject ?: return
+        val clamped = fps.coerceIn(1, 60)
+        if (project.frameRate == clamped) return
+        publish(project.copy(frameRate = clamped))
+    }
+
+    /** Sets the export quality scale (bitrate multiplier, see Project.QUALITY_PRESETS). */
+    fun setProjectQualityScale(scale: Float) {
+        val project = currentProject ?: return
+        val clamped = scale.coerceIn(0.1f, 4f)
+        if (project.exportQualityScale == clamped) return
+        publish(project.copy(exportQualityScale = clamped))
+    }
+
+    /** Sets the project tempo in BPM (drives the metronome). */
+    fun setProjectTempo(bpm: Float) {
+        val project = currentProject ?: return
+        val clamped = bpm.coerceIn(30f, 300f)
+        if (project.tempo == clamped) return
+        publish(project.copy(tempo = clamped))
+    }
+
+    /**
+     * Applies all project settings from the dialog in a **single** publish,
+     * so "Apply" is one undo step.
+     */
+    fun applyProjectSettings(
+        name: String,
+        resolution: VideoResolution?,
+        frameRate: Int,
+        tempo: Float,
+        qualityScale: Float,
+    ) {
+        val project = currentProject ?: return
+        val updated = project.copy(
+            name = name.trim().ifEmpty { project.name },
+            resolution = resolution,
+            frameRate = frameRate.coerceIn(1, 60),
+            tempo = tempo.coerceIn(30f, 300f),
+            exportQualityScale = qualityScale.coerceIn(0.1f, 4f),
+        )
+        if (updated.copy(modifiedAt = project.modifiedAt) == project) return
+        publish(updated)
+    }
+
+    // ====================================================================
+    // MARKERS (flags on the ruler, persisted with the project)
+    // ====================================================================
+
+    /** Adds a marker at the playhead. */
+    fun addMarkerAtPlayhead() {
+        val project = currentProject ?: return
+        val n = project.markers.size + 1
+        val marker = TimelineMarker(
+            positionMs = mixer.positionMs.value,
+            name = "M$n",
+            color = TimelineMarker.PALETTE[(n - 1) % TimelineMarker.PALETTE.size],
+        )
+        publish(project.addMarker(marker))
+    }
+
+    /** Removes a marker (undoable). */
+    fun removeMarker(markerId: String) {
+        val project = currentProject ?: return
+        if (project.markers.none { it.id == markerId }) return
+        publish(project.removeMarker(markerId))
+    }
+
+    /** Seeks the playhead to a marker. */
+    fun seekToMarker(marker: TimelineMarker) {
+        mixer.seekTo(marker.positionMs)
+    }
+
+    // ====================================================================
+    // A-B LOOP (playback loops between the two marks)
+    // ====================================================================
+
+    private val _loopRange = MutableStateFlow<Pair<Long, Long>?>(null)
+    val loopRange: StateFlow<Pair<Long, Long>?> = _loopRange.asStateFlow()
+
+    private val _scrollToMs = MutableStateFlow<Pair<Int, Long>?>(null)
+    /** (request id, position ms): asks the timeline to scroll to a position. */
+    val scrollToMs: StateFlow<Pair<Int, Long>?> = _scrollToMs.asStateFlow()
+
+    /** Sets/clears the loop start (A) at the playhead. */
+    fun toggleLoopStart() {
+        val pos = mixer.positionMs.value
+        val cur = _loopRange.value
+        _loopRange.value = when {
+            cur == null -> pos to (pos + 10_000L)
+            cur.first == pos -> null
+            else -> pos to maxOf(cur.second, pos + 1L)
+        }
+    }
+
+    /** Sets/clears the loop end (B) at the playhead. */
+    fun toggleLoopEnd() {
+        val pos = mixer.positionMs.value
+        val cur = _loopRange.value
+        _loopRange.value = when {
+            // A loop needs a meaningful span: refuse B at (almost) the origin
+            cur == null && pos < 100L -> {
+                _messages.value = "Move the playhead forward to set the loop end (B)"
+                null
+            }
+            cur == null -> 0L to pos
+            cur.second == pos -> null
+            pos <= cur.first -> null
+            else -> cur.first to pos
+        }
+    }
+
+    /** Clears the loop. */
+    fun clearLoop() {
+        _loopRange.value = null
+    }
+
+    // ====================================================================
+    // METRONOME
+    // ====================================================================
+
+    /** Whether the metronome clicks during playback (app setting, reactive). */
+    val metronomeEnabled: StateFlow<Boolean> =
+        appModule.appSettingsRepository.metronomeEnabledFlow
+
+    /** Enables/disables the metronome. */
+    fun setMetronomeEnabled(on: Boolean) {
+        appModule.appSettingsRepository.setMetronomeEnabled(on)
+        appModule.metronome.setEnabled(on, currentProject?.tempo ?: 120f)
+    }
+
+    // ====================================================================
+    // RANGE SELECTION / NUDGE / ZOOM TO SELECTION
+    // ====================================================================
+
+    /** Selects every clip (audio + video) intersecting the timeline range. */
+    fun selectClipsInRange(startMs: Long, endMs: Long) {
+        val project = currentProject ?: return
+        val ids = project.clipsInRange(startMs, endMs)
+        // A range selection replaces any pending drop point, like a clip tap
+        _selectedDropPoint.value = null
+        _selectedVideoDropPoint.value = null
+        if (ids.isEmpty()) {
+            _selectedClipIds.value = emptySet()
+            _selectedVideoClipIds.value = emptySet()
+            return
+        }
+        _selectedClipIds.value = project.allClips.filter { ids.contains(it.id) }.map { it.id }.toSet()
+        _selectedVideoClipIds.value = project.allVideoClips.filter { ids.contains(it.id) }.map { it.id }.toSet()
+    }
+
+    /**
+     * Moves all selected clips by [deltaMs] (fine positioning with the
+     * on-screen arrows), resolving overlaps per track.
+     */
+    fun nudgeSelectedClips(deltaMs: Long) {
+        val project = currentProject ?: return
+        val ids = _selectedClipIds.value + _selectedVideoClipIds.value
+        if (ids.isEmpty() || deltaMs == 0L) return
+        publish(project.moveClipsBy(ids, deltaMs))
+    }
+
+    /**
+     * Zooms the timeline so the selected clips fill the viewport.
+     *
+     * @return the timeline position to scroll to (the selection start), or
+     *   null when nothing is selected
+     */
+    fun zoomToSelection(viewportWidthDp: Float): Long? {
+        val project = currentProject ?: return null
+        val ids = _selectedClipIds.value + _selectedVideoClipIds.value
+        if (ids.isEmpty() || viewportWidthDp <= 0f) return null
+        val spans = project.allClips.filter { ids.contains(it.id) }
+            .map { it.timelineStartMs to it.timelineEndMs } +
+            project.allVideoClips.filter { ids.contains(it.id) }
+                .map { it.timelineStartMs to it.timelineEndMs }
+        if (spans.isEmpty()) return null
+        val start = spans.minOf { it.first }
+        val end = spans.maxOf { it.second }
+        val spanMs = maxOf(end - start, 1000L)
+        setZoom((viewportWidthDp / spanMs) * 1000f / TimelineState.BASE_DP_PER_SEC)
+        _scrollToMs.value = ((_scrollToMs.value?.first ?: 0) + 1) to start
+        return start
+    }
+
+    // ====================================================================
+    // TRACK SETTINGS (pan, rename)
+    // ====================================================================
+
+    /** Sets the stereo pan of a track (-1 left .. +1 right). */
+    fun setTrackPan(trackId: Int, pan: Float) {
+        val project = currentProject ?: return
+        publish(project.updateTrack(trackId) { it.copy(pan = pan.coerceIn(-1f, 1f)) })
+    }
+
+    /** Renames a track. */
+    fun renameTrack(trackId: Int, name: String) {
+        val project = currentProject ?: return
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        publish(project.updateTrack(trackId) { it.copy(name = trimmed) })
+    }
+
+    // ====================================================================
+    // TRACK MANAGEMENT
+    // ====================================================================
+
+    /** Adds a new empty track. */
+    fun addTrack() {
+        val project = currentProject ?: return
+        val name = "Track ${project.tracks.size + 1}"
+        publish(project.addTrack(Track(project.tracks.size + 1, name)))
+    }
+
+    /** Removes a track and all its clips. */
+    fun removeTrack(trackId: Int) {
+        val project = currentProject ?: return
+        val track = project.findTrack(trackId) ?: return
+        val updated = project.removeTrack(trackId)
+        publish(updated)
+        if (_selectedTrackId.value == trackId) _selectedTrackId.value = null
+        val removedIds = track.clips.map { it.id }.toSet()
+        _selectedClipIds.value = _selectedClipIds.value - removedIds
+    }
+
+    /** Toggles the mute state of a track. */
+    fun toggleTrackMute(trackId: Int) {
+        val project = currentProject ?: return
+        publish(project.updateTrack(trackId) { it.copy(isMuted = !it.isMuted) })
+    }
+
+    /** Toggles the solo state of a track. */
+    fun toggleTrackSolo(trackId: Int) {
+        val project = currentProject ?: return
+        publish(project.updateTrack(trackId) { it.copy(isSolo = !it.isSolo) })
+    }
+
+    /** Sets the volume of a track (0.0 - 2.0). */
+    fun setTrackVolume(trackId: Int, volume: Float) {
+        val project = currentProject ?: return
+        publish(project.updateTrack(trackId) { it.copy(volume = volume.coerceIn(0f, 2f)) })
+    }
+
+    /** Selects a track. */
+    fun selectTrack(trackId: Int) {
+        _selectedTrackId.value = trackId
+        // A header tap selects the track, not a point: drop any pending point.
+        _selectedDropPoint.value = null
+    }
+
+    /**
+     * Selects the exact drop point for the next import: tapping an empty area
+     * of a lane picks the track and the timeline position where the next
+     * imported clip will be inserted.
+     */
+    fun selectDropPoint(trackId: Int, offsetMs: Long) {
+        _selectedTrackId.value = trackId
+        _selectedClipIds.value = emptySet()
+        _selectedDropPoint.value = trackId to offsetMs.coerceAtLeast(0L)
+    }
+
+    // ====================================================================
+    // CLIP MANAGEMENT
+    // ====================================================================
+
+    /**
+     * Imports an audio file into the target track.
+     *
+     * Placement: when [offsetMs] is given (per-track "+" or a selected drop
+     * point) the clip is inserted there and any overlapping later clips are
+     * pushed right (insert behavior, same as the rest of the app); otherwise
+     * the clip is appended after the last clip of the track. When [trackId]
+     * is null, the selected drop point's track is used, then the selected
+     * track, then the first track.
+     */
+    fun importAudio(uri: Uri, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
+        viewModelScope.launch { importAudioInternal(uri, context, trackId, offsetMs) }
+    }
+
+    /** Suspend core of [importAudio]; also reused by multi-file imports. */
+    private suspend fun importAudioInternal(
+        uri: Uri,
+        context: Context,
+        trackId: Int? = null,
+        offsetMs: Long? = null,
+    ) {
+        run {
+            val project = currentProject ?: return@run
+            val drop = _selectedDropPoint.value
+            val targetTrackId = trackId
+                ?: drop?.first
+                ?: _selectedTrackId.value
+                ?: project.tracks.firstOrNull()?.id
+            // When null, the use case creates a track (unified projects may
+            // have all audio tracks removed).
+            val placeAt = offsetMs ?: drop?.second?.takeIf { drop.first == targetTrackId }
+            _processingState.value = ProcessingState.Processing(0f, "Importing audio...")
+
+            val result = importAudioUseCase.importAudio(
+                project = project,
+                trackId = targetTrackId,
+                uri = uri,
+                context = context,
+            )
+
+            _processingState.value = ProcessingState.Idle
+
+            result.onSuccess { updated ->
+                // The use case appends the new clip at the end of the track;
+                // place it at the requested position (or after the last clip).
+                val trackAfter = targetTrackId?.let { updated.findTrack(it) }
+                val newClip = trackAfter?.clips?.lastOrNull()
+                if (trackAfter != null && newClip != null && targetTrackId != null) {
+                    val others = trackAfter.clips.dropLast(1)
+                    val placed = when {
+                        placeAt != null -> newClip.copy(offsetMs = placeAt)
+                        others.isEmpty() -> newClip
+                        else -> newClip.copy(
+                            offsetMs = others.maxOfOrNull { it.timelineEndMs } ?: 0L
+                        )
+                    }
+                    var withPosition = updated.updateTrack(targetTrackId) { track ->
+                        track.copy(clips = (others + placed).toMutableList())
+                    }
+                    if (placeAt != null) {
+                        // Inserting at an arbitrary point can overlap later
+                        // clips: push them right (insert behavior).
+                        withPosition = withPosition.resolvingOverlapsIn(targetTrackId)
+                    }
+                    publish(withPosition)
+                    prepareProjectAsync(withPosition)
+                } else {
+                    publish(updated)
+                    prepareProjectAsync(updated)
+                }
+                _messages.value = "Imported \"${newClip?.name ?: "audio"}\""
+                if (placeAt != null) {
+                    // The drop point has been consumed by this import.
+                    _selectedDropPoint.value = null
+                }
+            }.onError { error ->
+                // Operational errors (import/merge/record) surface as a
+                // one-shot message, not as a full-screen error
+                _messages.value = error.userMessage()
+            }
+        }
+    }
+
+    /**
+     * Imports a media file, routing by content type: video files go to the
+     * video tracks, audio files to the audio tracks. Unified projects load
+     * both freely — no project "type" to choose.
+     */
+    fun importMedia(uri: Uri, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
+        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+        if (mime.startsWith("video/")) {
+            importVideo(uri, context, trackId, offsetMs)
+        } else {
+            importAudio(uri, context, trackId, offsetMs)
+        }
+    }
+
+    /**
+     * Imports several media files in one gesture (multi-select picker).
+     * The first file honors [offsetMs] (drop point); the rest are appended
+     * one after another, each routed by content type like [importMedia].
+     */
+    fun importMediaList(uris: List<Uri>, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            for ((index, uri) in uris.withIndex()) {
+                val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+                val placeAt = if (index == 0) offsetMs else null
+                if (mime.startsWith("video/")) {
+                    importVideoInternal(uri, context, trackId, placeAt)
+                } else {
+                    importAudioInternal(uri, context, trackId, placeAt)
+                }
+            }
+        }
+    }
+
+    /**
+     * Selects a clip.
+     *
+     * With [multiSelect] the clip is toggled in the current selection:
+     * selecting a second clip keeps the previous ones, tapping an already
+     * selected clip deselects it. Without [multiSelect], only this clip
+     * remains selected.
+     */
+    fun selectClip(clipId: String, multiSelect: Boolean = false) {
+        val current = _selectedClipIds.value.toMutableSet()
+        if (multiSelect) {
+            if (!current.add(clipId)) current.remove(clipId)
+        } else {
+            current.clear()
+            current.add(clipId)
+        }
+        _selectedClipIds.value = current
+        // Selecting a clip replaces a pending drop point.
+        _selectedDropPoint.value = null
+    }
+
+    /** Clears all selections (audio and video). */
+    fun clearSelections() {
+        _selectedTrackId.value = null
+        _selectedClipIds.value = emptySet()
+        _selectedDropPoint.value = null
+        _selectedVideoTrackId.value = null
+        _selectedVideoClipIds.value = emptySet()
+        _selectedVideoDropPoint.value = null
+    }
+
+    /** Selects every clip of the project (audio and video). */
+    fun selectAllClips() {
+        val project = currentProject ?: return
+        _selectedClipIds.value = project.allClips.map { it.id }.toSet()
+        _selectedVideoClipIds.value = project.allVideoClips.map { it.id }.toSet()
+        _selectedDropPoint.value = null
+        _selectedVideoDropPoint.value = null
+    }
+
+    /** Applies overlap resolution to one track of the project. */
+    private fun Project.resolvingOverlapsIn(trackId: Int): Project =
+        updateTrack(trackId) { it.withoutOverlaps() }
+
+    /** Moves a clip on the timeline (no overlaps allowed in the track). */
+    fun moveClip(trackId: Int, clipId: String, offsetMs: Long) {
+        val project = currentProject ?: return
+        val updated = project.updateTrack(trackId) { track ->
+            track.copy(
+                clips = track.clips.map {
+                    if (it.id == clipId) it.copy(offsetMs = offsetMs.coerceAtLeast(0)) else it
+                }.toMutableList()
+            )
+        }
+        publish(updated.resolvingOverlapsIn(trackId))
+    }
+
+    /**
+     * Moves a clip from one track to another (drag & drop between layers).
+     */
+    fun moveClipToTrack(fromTrackId: Int, toTrackId: Int, clipId: String, newOffsetMs: Long) {
+        val project = currentProject ?: return
+        if (fromTrackId == toTrackId) {
+            moveClip(fromTrackId, clipId, newOffsetMs)
+            return
+        }
+        val fromTrack = project.findTrack(fromTrackId) ?: return
+        val clip = fromTrack.clips.find { it.id == clipId } ?: return
+        if (project.findTrack(toTrackId) == null) return
+
+        val updated = project.updateTrack(fromTrackId) { t ->
+            t.copy(clips = t.clips.filterNot { it.id == clipId }.toMutableList())
+        }
+        val moved = clip.copy(offsetMs = newOffsetMs.coerceAtLeast(0))
+        val finalProject = updated.updateTrack(toTrackId) { t ->
+            t.copy(clips = (t.clips + moved).toMutableList())
+        }
+        publish(finalProject.resolvingOverlapsIn(toTrackId))
+        _selectedClipIds.value = setOf(clipId)
+    }
+
+    /**
+     * Sets non-destructive trims from finger drags on the clip edges.
+     * The clip can be shortened and extended again within the source bounds.
+     */
+    fun trimClipEdges(trackId: Int, clipId: String, startTrimMs: Long, endTrimMs: Long) {
+        val project = currentProject ?: return
+        publish(project.updateTrack(trackId) { track ->
+            track.copy(
+                clips = track.clips.map {
+                    if (it.id == clipId) {
+                        it.copy(startTrimMs = startTrimMs, endTrimMs = endTrimMs).normalized()
+                    } else {
+                        it
+                    }
+                }.toMutableList()
+            )
+        })
+    }
+
+    /**
+     * Splits a clip at an arbitrary timeline position (non-destructive).
+     * The two resulting clips reference the same source with different trims.
+     */
+    fun splitClip(trackId: Int, clipId: String, atTimelineMs: Long) {
+        val project = currentProject ?: return
+        val (updated, leftId) = project.splitAudioClipAt(trackId, clipId, atTimelineMs)
+        if (updated === project) return
+        publish(updated)
+        _selectedClipIds.value = setOf(leftId)
+    }
+
+    /**
+     * Pure split of one audio clip: returns the updated project and the id of
+     * the left part (unchanged project + empty id when the split is invalid).
+     */
+    private fun Project.splitAudioClipAt(trackId: Int, clipId: String, atTimelineMs: Long): Pair<Project, String> {
+        val track = findTrack(trackId) ?: return this to ""
+        val clip = track.clips.find { it.id == clipId } ?: return this to ""
+
+        val clipStart = clip.timelineStartMs
+        val clipEnd = clip.timelineEndMs
+        if (clipEnd - clipStart < 2 * TrackClip.MIN_VISIBLE_MS) return this to ""
+        val split = atTimelineMs.coerceIn(clipStart + TrackClip.MIN_VISIBLE_MS, clipEnd - TrackClip.MIN_VISIBLE_MS)
+
+        val relMs = split - clipStart
+        val srcSplit = clip.startTrimMs + (relMs * clip.speed).toLong()
+
+        val left = clip.copy(endTrimMs = srcSplit, fadeOutMs = 0L)
+        val right = clip.copy(
+            id = UUID.randomUUID().toString(),
+            offsetMs = split,
+            startTrimMs = srcSplit,
+            fadeInMs = 0L,
+        )
+
+        val newClips = track.clips.flatMap { c ->
+            if (c.id == clipId) listOf(left, right) else listOf(c)
+        }.toMutableList()
+
+        return updateTrack(trackId) { it.copy(clips = newClips) } to left.id
+    }
+
+    /**
+     * Splits **every** clip (all audio and video tracks) that spans the
+     * playhead, in a single undoable edit.
+     */
+    fun splitAllAtPlayhead() {
+        val project = currentProject ?: return
+        val playhead = mixer.positionMs.value
+        var updated = project
+        for (track in project.tracks) {
+            for (clip in track.clips.toList()) {
+                if (playhead > clip.timelineStartMs + TrackClip.MIN_VISIBLE_MS &&
+                    playhead < clip.timelineEndMs - TrackClip.MIN_VISIBLE_MS
+                ) {
+                    updated = updated.splitAudioClipAt(track.id, clip.id, playhead).first
+                }
+            }
+        }
+        for (track in project.videoTracks) {
+            for (clip in track.clips.toList()) {
+                if (playhead > clip.timelineStartMs + VideoClip.MIN_VISIBLE_MS &&
+                    playhead < clip.timelineEndMs - VideoClip.MIN_VISIBLE_MS
+                ) {
+                    updated = updated.splitVideoClipAt(track.id, clip.id, playhead).first
+                }
+            }
+        }
+        if (updated !== project) publish(updated)
+    }
+
+    /**
+     * Splits all selected clips that span the playhead.
+     */
+    fun splitSelectedAtPlayhead() {
+        val project = currentProject ?: return
+        val playhead = mixer.positionMs.value
+        val ids = _selectedClipIds.value
+        for (track in project.tracks) {
+            for (clip in track.clips) {
+                if (ids.contains(clip.id) &&
+                    playhead > clip.timelineStartMs + TrackClip.MIN_VISIBLE_MS &&
+                    playhead < clip.timelineEndMs - TrackClip.MIN_VISIBLE_MS
+                ) {
+                    splitClip(track.id, clip.id, playhead)
+                    return
+                }
+            }
+        }
+    }
+
+    /**
+     * Deletes the selected clips. When [closeGaps] is true (ripple delete)
+     * the clips after each removed one shift left, closing the gap.
+     */
+    fun deleteSelectedClips(closeGaps: Boolean = false) {
+        val project = currentProject ?: return
+        val ids = _selectedClipIds.value
+        if (ids.isEmpty()) return
+        var updated = project
+        for (track in project.tracks) {
+            updated = updated.updateTrack(track.id) { it.removeClips(ids, closeGaps) }
+        }
+        publish(updated)
+        _selectedClipIds.value = emptySet()
+    }
+
+    /** Duplicates the selected clips, placing copies right after the originals. */
+    fun duplicateSelectedClips() {
+        val project = currentProject ?: return
+        val ids = _selectedClipIds.value
+        if (ids.isEmpty()) return
+        var updated = project
+        val newIds = mutableSetOf<String>()
+        for (track in project.tracks) {
+            val duplicates = track.clips.filter { ids.contains(it.id) }.map {
+                val copy = it.copy(id = UUID.randomUUID().toString(), offsetMs = it.timelineEndMs)
+                newIds.add(copy.id)
+                copy
+            }
+            if (duplicates.isNotEmpty()) {
+                updated = updated.updateTrack(track.id) { t ->
+                    t.copy(clips = (t.clips + duplicates).toMutableList())
+                }
+            }
+        }
+        publish(updated)
+        _selectedClipIds.value = newIds
+    }
+
+    /**
+     * Merges the selected clips of a track into a single rendered clip.
+     */
+    fun mergeSelectedClips() {
+        val project = currentProject ?: return
+        val ids = _selectedClipIds.value
+        if (ids.size < 2) return
+
+        val track = project.tracks.find { t -> t.clips.count { ids.contains(it.id) } >= 2 } ?: return
+        val clips = track.clips.filter { ids.contains(it.id) }.sortedBy { it.timelineStartMs }
+        val fromMs = clips.first().timelineStartMs
+        val toMs = clips.maxOf { it.timelineEndMs }
+
+        processingJob = viewModelScope.launch {
+            _processingState.value = ProcessingState.Processing(0f, "Merging clips...")
+            try {
+                val rendered = withContext(Dispatchers.Default) {
+                    mixer.renderTrackRange(track, fromMs, toMs)
+                }
+                val mergedFile = File(
+                    File(appModule.appContext.filesDir, "renders").apply { mkdirs() },
+                    "merged_${UUID.randomUUID()}.wav",
+                )
+                WavEncoder.write(rendered.pcm, mergedFile)
+
+                val mergedClip = TrackClip(
+                    id = UUID.randomUUID().toString(),
+                    uri = mergedFile.absolutePath,
+                    name = clips.first().name,
+                    offsetMs = fromMs,
+                    durationMs = rendered.durationMs,
+                    endTrimMs = rendered.durationMs,
+                )
+                val updated = project.updateTrack(track.id) { t ->
+                    t.copy(
+                        clips = (t.clips.filterNot { ids.contains(it.id) } + mergedClip).toMutableList(),
+                    )
+                }
+                publish(updated)
+                prepareProjectAsync(updated)
+                _selectedClipIds.value = setOf(mergedClip.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Merge failed", e)
+                _messages.value = "Merge failed: ${e.message}"
+            } finally {
+                _processingState.value = ProcessingState.Idle
+            }
+        }
+    }
+
+    // ====================================================================
+    // CLIP SETTINGS (volume, pitch, speed, fades) — instant, non-destructive
+    // ====================================================================
+
+    private fun updateSelectedClips(transform: (TrackClip) -> TrackClip) {
+        val project = currentProject ?: return
+        val ids = _selectedClipIds.value
+        if (ids.isEmpty()) return
+        var updated = project
+        for (track in project.tracks) {
+            updated = updated.updateTrack(track.id) { t ->
+                t.copy(
+                    clips = t.clips.map { if (ids.contains(it.id)) transform(it) else it }.toMutableList(),
+                )
+            }
+            // Speed changes alter the timeline duration: keep the track overlap-free
+            updated = updated.resolvingOverlapsIn(track.id)
+        }
+        // Single publish: one undo snapshot per logical edit, not per track
+        publish(updated)
+    }
+
+    /** Sets the volume of the selected clips (0.0 - 2.0). */
+    fun setSelectedClipsVolume(volume: Float) {
+        updateSelectedClips { it.copy(volume = volume.coerceIn(0f, TrackClip.MAX_VOLUME)) }
+    }
+
+    /** Sets the pitch of the selected clips in semitones (-12..+12). */
+    fun setSelectedClipsPitch(semitones: Float) {
+        updateSelectedClips { it.copy(pitch = semitones.coerceIn(TrackClip.MIN_PITCH, TrackClip.MAX_PITCH)) }
+        preparePitchAsync()
+    }
+
+    /** Sets the speed of the selected clips (0.25x - 4.0x). */
+    fun setSelectedClipsSpeed(speed: Float) {
+        updateSelectedClips {
+            it.copy(speed = speed.coerceIn(TrackClip.MIN_SPEED, TrackClip.MAX_SPEED))
+        }
+    }
+
+    /** Sets the fade-in of the selected clips in milliseconds. */
+    fun setSelectedClipsFadeIn(fadeMs: Long) {
+        updateSelectedClips { it.copy(fadeInMs = fadeMs.coerceAtLeast(0L)) }
+    }
+
+    /** Sets the fade-out of the selected clips in milliseconds. */
+    fun setSelectedClipsFadeOut(fadeMs: Long) {
+        updateSelectedClips { it.copy(fadeOutMs = fadeMs.coerceAtLeast(0L)) }
+    }
+
+    /** Resets all settings of the selected clips. */
+    fun resetSelectedClips() {
+        updateSelectedClips { it.copy(volume = 1f, pitch = 0f, speed = 1f, fadeInMs = 0, fadeOutMs = 0) }
+    }
+
+    /**
+     * Applies an audio [preset] (volume/pitch/speed/fades bundle) to all
+     * selected clips in one step.
+     */
+    fun applyAudioPresetToSelected(preset: ClipPreset) {
+        updateSelectedClips { preset.applyTo(it) }
+        if (preset.pitch != null) preparePitchAsync()
+    }
+
+    /** Pre-computes pitch-shifted buffers for the selected clips. */
+    private fun preparePitchAsync() {
+        val project = currentProject ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                pcmCache.prepareProject(project.allClips.filter { it.pitch != 0f })
+            } catch (e: Exception) {
+                Log.e(TAG, "Pitch preparation failed", e)
+            }
+        }
+    }
+
+    /**
+     * Waveform peaks of the clip source (whole file), for timeline drawing.
+     * Null while the file has not been decoded yet.
+     */
+    fun getPeaksForClip(clip: TrackClip): FloatArray? =
+        try {
+            pcmCache.getBase(clip.uri)?.peaks
+        } catch (e: Exception) {
+            null
+        }
+
+    /**
+     * Drags the left edge of a clip: changes both its timeline offset and
+     * the start trim (extending reveals more of the source). Overlapping
+     * clips in the track are pushed right.
+     */
+    fun trimClipStartEdge(trackId: Int, clipId: String, newOffsetMs: Long, newStartTrimMs: Long) {
+        val project = currentProject ?: return
+        val updated = project.updateTrack(trackId) { track ->
+            track.copy(
+                clips = track.clips.map {
+                    if (it.id == clipId) {
+                        it.copy(
+                            offsetMs = newOffsetMs.coerceAtLeast(0),
+                            startTrimMs = newStartTrimMs,
+                        ).normalized()
+                    } else {
+                        it
+                    }
+                }.toMutableList()
+            )
+        }
+        publish(updated.resolvingOverlapsIn(trackId))
+    }
+
+    /**
+     * Drags the right edge of a clip: changes the end trim
+     * (extending reveals more of the source, up to its full duration).
+     * Overlapping clips in the track are pushed right.
+     */
+    fun trimClipEndEdge(trackId: Int, clipId: String, newEndTrimMs: Long) {
+        val project = currentProject ?: return
+        val updated = project.updateTrack(trackId) { track ->
+            track.copy(
+                clips = track.clips.map {
+                    if (it.id == clipId) {
+                        it.copy(endTrimMs = newEndTrimMs).normalized()
+                    } else {
+                        it
+                    }
+                }.toMutableList()
+            )
+        }
+        publish(updated.resolvingOverlapsIn(trackId))
+    }
+
+    // ====================================================================
+    // RECORDING (microphone -> new clip at the playhead)
+    // ====================================================================
+
+    /** True while a microphone recording is in progress. */
+    val isRecording: StateFlow<Boolean> = appModule.micRecorder.isRecording
+
+    /** Live microphone level (RMS 0..1) for the recording dialog meter. */
+    val micLevel: StateFlow<Float> = appModule.micRecorder.level
+
+    /**
+     * Starts a microphone recording. The caller must hold the RECORD_AUDIO
+     * runtime permission. Returns false when the mic cannot be opened.
+     */
+    fun startRecording(): Boolean {
+        val dir = File(appModule.appContext.filesDir, "recordings").apply { mkdirs() }
+        val file = File(dir, "rec_${UUID.randomUUID()}.wav")
+        val started = appModule.micRecorder.start(file)
+        if (!started) _messages.value = "Cannot access the microphone"
+        return started
+    }
+
+    /** Stops the recording and adds it as a clip at the playhead. */
+    fun stopRecordingAndAdd() {
+        val file = appModule.micRecorder.stop() ?: return
+        // Discard recordings that are too short to be a usable clip
+        if (file.length() <= WavHeader.HEADER_BYTES + 200) {
+            file.delete()
+            _messages.value = "Recording too short — discarded"
+            return
+        }
+        viewModelScope.launch {
+            addRecordingAsClip(file)
+        }
+    }
+
+    /** Stops the recording and discards it. */
+    fun cancelRecording() {
+        appModule.micRecorder.cancel()
+    }
+
+    /**
+     * Turns a finished recording file into a clip placed at the playhead on
+     * the drop-point track (or selected/first track), pushing overlapping
+     * clips right (insert behavior), and selects it.
+     */
+    private suspend fun addRecordingAsClip(file: File) {
+        val project = currentProject ?: return
+        val drop = _selectedDropPoint.value
+        val trackId = drop?.first ?: _selectedTrackId.value ?: project.tracks.firstOrNull()?.id
+        _processingState.value = ProcessingState.Processing(0f, "Adding recording...")
+        val result = appModule.recordAudioUseCase.addRecording(
+            project, trackId, file, appModule.appContext
+        )
+        _processingState.value = ProcessingState.Idle
+        result.onSuccess { updated ->
+            val targetId = trackId ?: updated.tracks.firstOrNull()?.id
+            val trackAfter = targetId?.let { updated.findTrack(it) }
+            val newClip = trackAfter?.clips?.lastOrNull()
+            if (trackAfter != null && newClip != null && targetId != null) {
+                val others = trackAfter.clips.dropLast(1)
+                val placed = newClip.copy(offsetMs = mixer.positionMs.value.coerceAtLeast(0))
+                var withPosition = updated.updateTrack(targetId) { t ->
+                    t.copy(clips = (others + placed).toMutableList())
+                }
+                withPosition = withPosition.resolvingOverlapsIn(targetId)
+                publish(withPosition)
+                prepareProjectAsync(withPosition)
+                _selectedClipIds.value = setOf(newClip.id)
+            } else {
+                publish(updated)
+                prepareProjectAsync(updated)
+            }
+            _messages.value = "Recording added"
+            _selectedDropPoint.value = null
+        }.onError { error ->
+            _messages.value = error.userMessage()
+        }
+    }
+
+    // ====================================================================
+    // TIMELINE
+    // ====================================================================
+
+    /** Seeks to a timeline position. */
+    fun seekTo(positionMs: Long) {
+        mixer.seekTo(positionMs.coerceAtLeast(0))
+    }
+
+    // ====================================================================
+    // ZOOM (adaptive: auto-fits the whole project until the user zooms)
+    // ====================================================================
+
+    /** True once the user has zoomed manually (disables auto-fit). */
+    private var hasUserZoomed = false
+
+    /** Manual zoom (pinch or buttons): disables auto-fit. */
+    fun setZoom(zoom: Float) {
+        hasUserZoomed = true
+        val z = zoom.coerceIn(TimelineState.MIN_ZOOM, TimelineState.MAX_ZOOM)
+        // The snap grid follows the zoom (like the ruler ticks)
+        _timelineState.value = _timelineState.value
+            .withZoomLevel(z)
+            .withGridSize(TimelineState.gridSizeForZoom(z))
+    }
+
+    /** Whether the timeline should auto-fit the whole project width. */
+    fun shouldAutoFit(): Boolean = !hasUserZoomed
+
+    /**
+     * Sets the zoom level that fits the whole project (or a minimum of
+     * 10 seconds for empty projects) into the given viewport width in dp.
+     */
+    fun fitToContent(viewportWidthDp: Float) {
+        if (viewportWidthDp <= 0f) return
+        hasUserZoomed = false
+        val durationMs = maxOf(currentProject?.totalDurationMs ?: 0L, 10_000L)
+        val zoom = (viewportWidthDp / durationMs) * 1000f / TimelineState.BASE_DP_PER_SEC
+        val z = zoom.coerceIn(TimelineState.MIN_ZOOM, TimelineState.MAX_ZOOM)
+        _timelineState.value = _timelineState.value
+            .withZoomLevel(z)
+            .withGridSize(TimelineState.gridSizeForZoom(z))
+    }
+
+    /** Toggles snapping. */
+    fun toggleSnap() {
+        _timelineState.value = _timelineState.value.withToggledSnapToGrid()
+    }
+
+    // ====================================================================
+    // PLAYBACK
+    // ====================================================================
+
+    /**
+     * Toggles play/pause. Missing clips are decoded before playback starts.
+     * After completion, playback restarts from the beginning (or from the
+     * loop start when an A-B loop is set and the playhead is outside it).
+     */
+    fun togglePlayback() {
+        if (mixer.isPlaying) {
+            mixer.pause()
+            return
+        }
+        val project = currentProject ?: return
+        if (project.totalDurationMs <= 0) return
+        if (mixer.playbackState.value is PlaybackState.Completed) {
+            mixer.stop(0)
+        }
+        viewModelScope.launch {
+            val missing = project.allClips.filter { pcmCache.getPlayable(it) == null } +
+                project.allVideoClips.map { it.asAudioClip() }
+                    .filter { pcmCache.getPlayable(it) == null }
+            if (missing.isNotEmpty()) {
+                _processingState.value = ProcessingState.Processing(0f, "Preparing playback...")
+                pcmCache.prepareProject(missing)
+                _processingState.value = ProcessingState.Idle
+            }
+            var startMs = mixer.positionMs.value
+            val loop = _loopRange.value
+            if (loop != null && (startMs < loop.first || startMs >= loop.second)) {
+                startMs = loop.first
+            }
+            mixer.play(startMs)
+            updatePreviewState(mixer.positionMs.value)
+        }
+    }
+
+    /** Stops playback and resets the playhead. */
+    fun stopPlayback(atMs: Long = 0L) {
+        mixer.stop(atMs)
+    }
+
+    // ====================================================================
+    // EXPORT
+    // ====================================================================
+
+    /**
+     * Exports the whole project. Unified projects export by format:
+     * "mp4" renders the full timeline (video tracks composited + audio
+     * mixed); "wav"/"m4a" mix down the audio (audio clips + video clip
+     * soundtracks) to a single audio file.
+     *
+     * @param uri Destination URI (SAF)
+     * @param format "mp4", "wav" or "m4a"
+     */
+    fun exportProject(uri: Uri, format: String) {
+        val project = currentProject ?: return
+        if (format.equals("mp4", ignoreCase = true)) {
+            exportVideo(uri)
+            return
+        }
+        if (project.totalDurationMs <= 0) {
+            _messages.value = "Nothing to export"
+            return
+        }
+        processingJob = viewModelScope.launch {
+            try {
+                _processingState.value = ProcessingState.Processing(0f, "Preparing clips...")
+                pcmCache.prepareProject(project.allClips)
+
+                _processingState.value = ProcessingState.Processing(0.1f, "Mixing...")
+                val rendered = withContext(Dispatchers.Default) {
+                    mixer.renderOffline(project) { p ->
+                        _processingState.value =
+                            ProcessingState.Processing(0.1f + p * 0.7f, "Mixing...")
+                    }
+                }
+
+                _processingState.value =
+                    ProcessingState.Processing(0.9f, "Encoding ${format.uppercase()}...")
+                val resolver = appModule.appContext.contentResolver
+                withContext(Dispatchers.IO) {
+                    resolver.openOutputStream(uri)?.use { os ->
+                        if (format.equals("m4a", ignoreCase = true)) {
+                            M4aEncoder.encodeToStream(
+                                rendered.pcm,
+                                File(appModule.appContext.cacheDir, "export"),
+                                os,
+                                bitRate = (M4aEncoder.DEFAULT_BIT_RATE * project.exportQualityScale)
+                                    .toInt(),
+                            )
+                        } else {
+                            WavEncoder.write(rendered.pcm, os)
+                        }
+                    } ?: throw IllegalStateException("Cannot open output stream")
+                }
+
+                _processingState.value = ProcessingState.Idle
+                _uiState.value = EditorUiState.ExportSuccess(uri.toString())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Export failed", e)
+                _processingState.value = ProcessingState.Idle
+                _messages.value = "Export failed: ${e.message}"
+            }
+        }
+    }
+
+    // ====================================================================
+    // VIDEO — preview state
+    // ====================================================================
+
+    /**
+     * Recomputes what the video preview should show for the given playhead
+     * position: the base-track clip under the playhead and its source time.
+     */
+    private fun updatePreviewState(posMs: Long) {
+        val project = currentProject
+        if (project == null || project.videoTracks.isEmpty()) {
+            _previewState.value = VideoPreviewState.EMPTY
+            return
+        }
+        val playing = mixer.isPlaying
+        val clip = project.baseVideoTrack?.clips?.firstOrNull {
+            posMs >= it.timelineStartMs && posMs < it.timelineEndMs
+        }
+        _previewState.value = if (clip != null) {
+            val sourceMs = (clip.startTrimMs + (posMs - clip.offsetMs) * clip.speed)
+                .toLong()
+                .coerceIn(0L, clip.durationMs.coerceAtLeast(0L))
+            VideoPreviewState(
+                clipPath = clip.uri,
+                sourceMs = sourceMs,
+                isPlaying = playing,
+                clipId = clip.id,
+                rotation = clip.totalRotation,
+                flipHorizontal = clip.flipHorizontal,
+                flipVertical = clip.flipVertical,
+                displayWidth = clip.displayWidth,
+                displayHeight = clip.displayHeight,
+            )
+        } else {
+            VideoPreviewState(clipPath = null, sourceMs = 0L, isPlaying = playing, clipId = null)
+        }
+    }
+
+    // ====================================================================
+    // VIDEO — track management
+    // ====================================================================
+
+    /** Adds a new video track (overlay track when a base track exists). */
+    fun addVideoTrack() {
+        val project = currentProject ?: return
+        val name = "Video ${project.videoTracks.size + 1}"
+        publish(project.addVideoTrack(VideoTrack(project.videoTracks.size + 1, name)))
+    }
+
+    /** Removes a video track and all its clips. */
+    fun removeVideoTrack(trackId: Int) {
+        val project = currentProject ?: return
+        val track = project.findVideoTrack(trackId) ?: return
+        val updated = project.removeVideoTrack(trackId)
+        publish(updated)
+        if (_selectedVideoTrackId.value == trackId) _selectedVideoTrackId.value = null
+        val removedIds = track.clips.map { it.id }.toSet()
+        _selectedVideoClipIds.value = _selectedVideoClipIds.value - removedIds
+    }
+
+    /** Toggles the mute state of a video track (hidden from preview and export). */
+    fun toggleVideoTrackMute(trackId: Int) {
+        val project = currentProject ?: return
+        publish(project.updateVideoTrack(trackId) { it.copy(isMuted = !it.isMuted) })
+    }
+
+    /** Selects a video track. */
+    fun selectVideoTrack(trackId: Int) {
+        _selectedVideoTrackId.value = trackId
+        _selectedVideoDropPoint.value = null
+    }
+
+    /**
+     * Selects the drop point (video track + timeline position) for the next
+     * video import.
+     */
+    fun selectVideoDropPoint(trackId: Int, offsetMs: Long) {
+        _selectedVideoTrackId.value = trackId
+        _selectedVideoClipIds.value = emptySet()
+        _selectedVideoDropPoint.value = trackId to offsetMs.coerceAtLeast(0L)
+    }
+
+    // ====================================================================
+    // VIDEO — import
+    // ====================================================================
+
+    /**
+     * Imports a video file into a video track.
+     *
+     * Placement mirrors [importAudio]: explicit [offsetMs] (per-track "+" or
+     * a selected drop point) inserts the clip there pushing later clips
+     * right; otherwise the clip is appended after the last clip of the track.
+     * When the project has no video track yet, the use case creates a base
+     * track and upgrades the project to video.
+     */
+    fun importVideo(uri: Uri, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
+        viewModelScope.launch { importVideoInternal(uri, context, trackId, offsetMs) }
+    }
+
+    /** Suspend core of [importVideo]; also reused by multi-file imports. */
+    private suspend fun importVideoInternal(
+        uri: Uri,
+        context: Context,
+        trackId: Int? = null,
+        offsetMs: Long? = null,
+    ) {
+        run {
+            val project = currentProject ?: return@run
+            val drop = _selectedVideoDropPoint.value
+            val targetTrackId = trackId
+                ?: drop?.first
+                ?: _selectedVideoTrackId.value
+                ?: project.baseVideoTrack?.id
+                ?: project.videoTracks.firstOrNull()?.id
+            val placeAt = offsetMs ?: drop?.second?.takeIf { drop.first == targetTrackId }
+            _processingState.value = ProcessingState.Processing(0f, "Importing video...")
+
+            val result = importVideoUseCase.importVideo(
+                project = project,
+                trackId = targetTrackId,
+                uri = uri,
+                context = context,
+            )
+
+            _processingState.value = ProcessingState.Idle
+
+            result.onSuccess { updated ->
+                // The use case appends the new clip at the end of the track;
+                // place it at the requested position (or after the last clip).
+                val trackAfterId = targetTrackId
+                    ?: updated.baseVideoTrack?.id
+                    ?: updated.videoTracks.firstOrNull()?.id
+                val trackAfter = trackAfterId?.let { updated.findVideoTrack(it) }
+                val newClip = trackAfter?.clips?.lastOrNull()
+                if (trackAfter != null && newClip != null) {
+                    val others = trackAfter.clips.dropLast(1)
+                    val placed = when {
+                        placeAt != null -> newClip.copy(offsetMs = placeAt)
+                        others.isEmpty() -> newClip
+                        else -> newClip.copy(
+                            offsetMs = others.maxOfOrNull { it.timelineEndMs } ?: 0L
+                        )
+                    }
+                    var withPosition = updated.updateVideoTrack(trackAfter.id) { track ->
+                        track.copy(clips = (others + placed).toMutableList())
+                    }
+                    if (placeAt != null) {
+                        // Inserting at an arbitrary point can overlap later
+                        // clips: push them right (insert behavior).
+                        withPosition = withPosition.updateVideoTrack(trackAfter.id) {
+                            it.withoutOverlaps()
+                        }
+                    }
+                    publish(withPosition)
+                    prepareProjectAsync(withPosition)
+                    // Pre-load a thumbnail for the new clip
+                    loadThumbnailAsync(newClip, newClip.durationMs / 2)
+                } else {
+                    publish(updated)
+                    prepareProjectAsync(updated)
+                }
+                _messages.value = "Imported \"${newClip?.name ?: "video"}\""
+                if (placeAt != null) {
+                    _selectedVideoDropPoint.value = null
+                }
+            }.onError { error ->
+                // Operational errors (import/merge/record) surface as a
+                // one-shot message, not as a full-screen error
+                _messages.value = error.userMessage()
+            }
+        }
+    }
+
+    // ====================================================================
+    // VIDEO — clip management (non-destructive, model-level)
+    // ====================================================================
+
+    /** Selects a video clip (multi-select with [multiSelect]). */
+    fun selectVideoClip(clipId: String, multiSelect: Boolean = false) {
+        val current = _selectedVideoClipIds.value.toMutableSet()
+        if (multiSelect) {
+            if (!current.add(clipId)) current.remove(clipId)
+        } else {
+            current.clear()
+            current.add(clipId)
+        }
+        _selectedVideoClipIds.value = current
+        _selectedVideoDropPoint.value = null
+    }
+
+    /** Moves a video clip on the timeline (no overlaps allowed in the track). */
+    fun moveVideoClip(trackId: Int, clipId: String, offsetMs: Long) {
+        val project = currentProject ?: return
+        val updated = project.updateVideoTrack(trackId) { track ->
+            track.copy(
+                clips = track.clips.map {
+                    if (it.id == clipId) it.copy(offsetMs = offsetMs.coerceAtLeast(0)) else it
+                }.toMutableList()
+            )
+        }
+        publish(updated.updateVideoTrack(trackId) { it.withoutOverlaps() })
+    }
+
+    /** Moves a video clip from one video track to another. */
+    fun moveVideoClipToTrack(fromTrackId: Int, toTrackId: Int, clipId: String, newOffsetMs: Long) {
+        val project = currentProject ?: return
+        if (fromTrackId == toTrackId) {
+            moveVideoClip(fromTrackId, clipId, newOffsetMs)
+            return
+        }
+        val fromTrack = project.findVideoTrack(fromTrackId) ?: return
+        val clip = fromTrack.clips.find { it.id == clipId } ?: return
+        if (project.findVideoTrack(toTrackId) == null) return
+
+        val updated = project.updateVideoTrack(fromTrackId) { t ->
+            t.copy(clips = t.clips.filterNot { it.id == clipId }.toMutableList())
+        }
+        val moved = clip.copy(offsetMs = newOffsetMs.coerceAtLeast(0))
+        val finalProject = updated.updateVideoTrack(toTrackId) { t ->
+            t.copy(clips = (t.clips + moved).toMutableList())
+        }
+        publish(finalProject.updateVideoTrack(toTrackId) { it.withoutOverlaps() })
+        _selectedVideoClipIds.value = setOf(clipId)
+    }
+
+    /**
+     * Sets non-destructive trims from finger drags on the clip edges
+     * (same semantics as the audio [trimClipEdges]).
+     */
+    fun trimVideoClipEdges(trackId: Int, clipId: String, startTrimMs: Long, endTrimMs: Long) {
+        val project = currentProject ?: return
+        publish(project.updateVideoTrack(trackId) { track ->
+            track.copy(
+                clips = track.clips.map {
+                    if (it.id == clipId) {
+                        it.copy(startTrimMs = startTrimMs, endTrimMs = endTrimMs).normalized()
+                    } else {
+                        it
+                    }
+                }.toMutableList()
+            )
+        })
+    }
+
+    /** Drags the left edge of a video clip (offset + start trim). */
+    fun trimVideoClipStartEdge(trackId: Int, clipId: String, newOffsetMs: Long, newStartTrimMs: Long) {
+        val project = currentProject ?: return
+        val updated = project.updateVideoTrack(trackId) { track ->
+            track.copy(
+                clips = track.clips.map {
+                    if (it.id == clipId) {
+                        it.copy(
+                            offsetMs = newOffsetMs.coerceAtLeast(0),
+                            startTrimMs = newStartTrimMs,
+                        ).normalized()
+                    } else {
+                        it
+                    }
+                }.toMutableList()
+            )
+        }
+        publish(updated.updateVideoTrack(trackId) { it.withoutOverlaps() })
+    }
+
+    /** Drags the right edge of a video clip (end trim). */
+    fun trimVideoClipEndEdge(trackId: Int, clipId: String, newEndTrimMs: Long) {
+        val project = currentProject ?: return
+        val updated = project.updateVideoTrack(trackId) { track ->
+            track.copy(
+                clips = track.clips.map {
+                    if (it.id == clipId) {
+                        it.copy(endTrimMs = newEndTrimMs).normalized()
+                    } else {
+                        it
+                    }
+                }.toMutableList()
+            )
+        }
+        publish(updated.updateVideoTrack(trackId) { it.withoutOverlaps() })
+    }
+
+    /**
+     * Splits a video clip at an arbitrary timeline position (non-destructive).
+     * The two resulting clips reference the same source with different trims.
+     */
+    fun splitVideoClip(trackId: Int, clipId: String, atTimelineMs: Long) {
+        val project = currentProject ?: return
+        val (updated, leftId) = project.splitVideoClipAt(trackId, clipId, atTimelineMs)
+        if (updated === project) return
+        publish(updated)
+        _selectedVideoClipIds.value = setOf(leftId)
+    }
+
+    /**
+     * Pure split of one video clip: returns the updated project and the id of
+     * the left part (unchanged project + empty id when the split is invalid).
+     */
+    private fun Project.splitVideoClipAt(trackId: Int, clipId: String, atTimelineMs: Long): Pair<Project, String> {
+        val track = findVideoTrack(trackId) ?: return this to ""
+        val clip = track.clips.find { it.id == clipId } ?: return this to ""
+
+        val clipStart = clip.timelineStartMs
+        val clipEnd = clip.timelineEndMs
+        if (clipEnd - clipStart < 2 * VideoClip.MIN_VISIBLE_MS) return this to ""
+        val split = atTimelineMs.coerceIn(
+            clipStart + VideoClip.MIN_VISIBLE_MS,
+            clipEnd - VideoClip.MIN_VISIBLE_MS,
+        )
+
+        val relMs = split - clipStart
+        val srcSplit = clip.startTrimMs + (relMs * clip.speed).toLong()
+
+        val left = clip.copy(endTrimMs = srcSplit, fadeOutMs = 0L)
+        val right = clip.copy(
+            id = UUID.randomUUID().toString(),
+            offsetMs = split,
+            startTrimMs = srcSplit,
+            fadeInMs = 0L,
+        )
+
+        val newClips = track.clips.flatMap { c ->
+            if (c.id == clipId) listOf(left, right) else listOf(c)
+        }.toMutableList()
+
+        return updateVideoTrack(trackId) { it.copy(clips = newClips) } to left.id
+    }
+
+    /** Splits all selected video clips that span the playhead. */
+    fun splitSelectedVideoAtPlayhead() {
+        val project = currentProject ?: return
+        val playhead = mixer.positionMs.value
+        val ids = _selectedVideoClipIds.value
+        for (track in project.videoTracks) {
+            for (clip in track.clips) {
+                if (ids.contains(clip.id) &&
+                    playhead > clip.timelineStartMs + VideoClip.MIN_VISIBLE_MS &&
+                    playhead < clip.timelineEndMs - VideoClip.MIN_VISIBLE_MS
+                ) {
+                    splitVideoClip(track.id, clip.id, playhead)
+                    return
+                }
+            }
+        }
+    }
+
+    /**
+     * Deletes the selected video clips. When [closeGaps] is true (ripple
+     * delete) the clips after each removed one shift left, closing the gap.
+     */
+    fun deleteSelectedVideoClips(closeGaps: Boolean = false) {
+        val project = currentProject ?: return
+        val ids = _selectedVideoClipIds.value
+        if (ids.isEmpty()) return
+        var updated = project
+        for (track in project.videoTracks) {
+            updated = updated.updateVideoTrack(track.id) { it.removeClips(ids, closeGaps) }
+        }
+        publish(updated)
+        _selectedVideoClipIds.value = emptySet()
+    }
+
+    /** Duplicates the selected video clips, placing copies right after the originals. */
+    fun duplicateSelectedVideoClips() {
+        val project = currentProject ?: return
+        val ids = _selectedVideoClipIds.value
+        if (ids.isEmpty()) return
+        var updated = project
+        val newIds = mutableSetOf<String>()
+        for (track in project.videoTracks) {
+            val duplicates = track.clips.filter { ids.contains(it.id) }.map {
+                val copy = it.copy(id = UUID.randomUUID().toString(), offsetMs = it.timelineEndMs)
+                newIds.add(copy.id)
+                copy
+            }
+            if (duplicates.isNotEmpty()) {
+                updated = updated.updateVideoTrack(track.id) { t ->
+                    t.copy(clips = (t.clips + duplicates).toMutableList())
+                }
+            }
+        }
+        publish(updated)
+        _selectedVideoClipIds.value = newIds
+    }
+
+    /**
+     * Merges the selected video clips of a track into a single rendered
+     * clip (real render through the video pipeline).
+     */
+    fun mergeSelectedVideoClips() {
+        val project = currentProject ?: return
+        val ids = _selectedVideoClipIds.value
+        if (ids.size < 2) return
+
+        val track = project.videoTracks.find { t -> t.clips.count { ids.contains(it.id) } >= 2 }
+            ?: return
+        val clips = track.clips.filter { ids.contains(it.id) }.sortedBy { it.timelineStartMs }
+        val fromMs = clips.first().timelineStartMs
+        val toMs = clips.maxOf { it.timelineEndMs }
+
+        processingJob = viewModelScope.launch {
+            _processingState.value = ProcessingState.Processing(0f, "Merging video clips...")
+            try {
+                // Build a temporary project covering the selected range and
+                // render it with the video pipeline (transforms included).
+                val shiftedClips = clips.map { it.copy(offsetMs = it.offsetMs - fromMs) }
+                val tempProject = Project(
+                    name = "merge",
+                    tracks = emptyList(),
+                    videoTracks = listOf(
+                        track.copy(id = 1, clips = shiftedClips.toMutableList()),
+                    ),
+                )
+                // Durable storage (filesDir, not cacheDir): the merged clip
+                // references this file, so the system must not be allowed to
+                // evict it
+                val outFile = File(
+                    File(appModule.appContext.filesDir, "renders").apply { mkdirs() },
+                    "merged_video_${UUID.randomUUID()}.mp4",
+                )
+                val result = withContext(Dispatchers.IO) {
+                    appModule.exportVideoUseCase.exportProject(tempProject, outFile.absolutePath) { p ->
+                        _processingState.value =
+                            ProcessingState.Processing(p * 0.9f, "Merging video clips...")
+                    }
+                }
+                val mergedPath = result.getOrNull()
+                if (mergedPath == null) {
+                    _messages.value = result.errorOrNull()?.userMessage() ?: "Merge failed"
+                    return@launch
+                }
+                val info = withContext(Dispatchers.IO) {
+                    appModule.videoRepository.getVideoInfo(mergedPath).getOrNull()
+                }
+                val mergedDuration = info?.durationMs ?: (toMs - fromMs)
+                val mergedClip = VideoClip(
+                    id = UUID.randomUUID().toString(),
+                    uri = mergedPath,
+                    name = clips.first().name,
+                    offsetMs = fromMs,
+                    durationMs = mergedDuration,
+                    endTrimMs = mergedDuration,
+                    sourceWidth = info?.width ?: 0,
+                    sourceHeight = info?.height ?: 0,
+                    hasAudio = info?.hasAudio ?: true,
+                )
+                val updated = project.updateVideoTrack(track.id) { t ->
+                    t.copy(
+                        clips = (t.clips.filterNot { ids.contains(it.id) } + mergedClip)
+                            .toMutableList(),
+                    )
+                }
+                publish(updated)
+                prepareProjectAsync(updated)
+                _selectedVideoClipIds.value = setOf(mergedClip.id)
+                _processingState.value = ProcessingState.Idle
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Video merge failed", e)
+                _processingState.value = ProcessingState.Idle
+                _messages.value = "Merge failed: ${e.message}"
+            }
+        }
+    }
+
+    // ====================================================================
+    // VIDEO — clip settings (non-destructive)
+    // ====================================================================
+
+    private fun updateSelectedVideoClips(transform: (VideoClip) -> VideoClip) {
+        val project = currentProject ?: return
+        val ids = _selectedVideoClipIds.value
+        if (ids.isEmpty()) return
+        var updated = project
+        for (track in project.videoTracks) {
+            updated = updated.updateVideoTrack(track.id) { t ->
+                t.copy(
+                    clips = t.clips.map { if (ids.contains(it.id)) transform(it) else it }
+                        .toMutableList(),
+                )
+            }
+            // Speed changes alter the timeline duration: keep the track overlap-free
+            updated = updated.updateVideoTrack(track.id) { it.withoutOverlaps() }
+        }
+        // Single publish: one undo snapshot per logical edit, not per track
+        publish(updated)
+    }
+
+    /** Sets the speed of the selected video clips (0.25x - 4.0x). */
+    fun setSelectedVideoClipsSpeed(speed: Float) {
+        updateSelectedVideoClips {
+            it.copy(speed = speed.coerceIn(VideoClip.MIN_SPEED, VideoClip.MAX_SPEED))
+        }
+    }
+
+    /** Sets the audio volume of the selected video clips (0.0 - 2.0). */
+    fun setSelectedVideoClipsVolume(volume: Float) {
+        updateSelectedVideoClips { it.copy(volume = volume.coerceIn(0f, VideoClip.MAX_VOLUME)) }
+    }
+
+    /** Sets the fade-in of the selected video clips in milliseconds. */
+    fun setSelectedVideoClipsFadeIn(fadeMs: Long) {
+        updateSelectedVideoClips { it.copy(fadeInMs = fadeMs.coerceAtLeast(0L)) }
+    }
+
+    /** Sets the fade-out of the selected video clips in milliseconds. */
+    fun setSelectedVideoClipsFadeOut(fadeMs: Long) {
+        updateSelectedVideoClips { it.copy(fadeOutMs = fadeMs.coerceAtLeast(0L)) }
+    }
+
+    /** Rotates the selected video clips clockwise by 90 degrees. */
+    fun rotateSelectedVideoClips() {
+        updateSelectedVideoClips { it.copy(rotation = (it.rotation + 90) % 360) }
+    }
+
+    /** Sets the rotation of the selected video clips (0/90/180/270). */
+    fun setSelectedVideoClipsRotation(degrees: Int) {
+        updateSelectedVideoClips { it.copy(rotation = ((degrees % 360) + 360) % 360) }
+    }
+
+    /** Toggles the horizontal mirror of the selected video clips. */
+    fun toggleSelectedVideoClipsFlipHorizontal() {
+        updateSelectedVideoClips { it.copy(flipHorizontal = !it.flipHorizontal) }
+    }
+
+    /** Toggles the vertical mirror of the selected video clips. */
+    fun toggleSelectedVideoClipsFlipVertical() {
+        updateSelectedVideoClips { it.copy(flipVertical = !it.flipVertical) }
+    }
+
+    /** Sets the brightness of the selected video clips (-1.0 to 1.0). */
+    fun setSelectedVideoClipsBrightness(value: Float) {
+        updateSelectedVideoClips { it.copy(brightness = value.coerceIn(-1f, 1f)) }
+    }
+
+    /** Sets the contrast of the selected video clips (0.0 to 2.0). */
+    fun setSelectedVideoClipsContrast(value: Float) {
+        updateSelectedVideoClips { it.copy(contrast = value.coerceIn(0f, 2f)) }
+    }
+
+    /** Sets the saturation of the selected video clips (0.0 to 2.0). */
+    fun setSelectedVideoClipsSaturation(value: Float) {
+        updateSelectedVideoClips { it.copy(saturation = value.coerceIn(0f, 2f)) }
+    }
+
+    /** Sets the opacity of the selected video clips (overlay tracks, 0..1). */
+    fun setSelectedVideoClipsOpacity(value: Float) {
+        updateSelectedVideoClips { it.copy(opacity = value.coerceIn(0f, 1f)) }
+    }
+
+    /** Sets the overlay scale of the selected video clips (0.1 - 1.0 of base size). */
+    fun setSelectedVideoClipsOverlayScale(value: Float) {
+        updateSelectedVideoClips {
+            it.copy(overlayScale = value.coerceIn(VideoClip.MIN_OVERLAY_SCALE, VideoClip.MAX_OVERLAY_SCALE))
+        }
+    }
+
+    /** Sets the normalized horizontal center of the overlay (0..1). */
+    fun setSelectedVideoClipsPosX(value: Float) {
+        updateSelectedVideoClips {
+            it.copy(posX = value.coerceIn(VideoClip.MIN_POS, VideoClip.MAX_POS))
+        }
+    }
+
+    /** Sets the normalized vertical center of the overlay (0..1). */
+    fun setSelectedVideoClipsPosY(value: Float) {
+        updateSelectedVideoClips {
+            it.copy(posY = value.coerceIn(VideoClip.MIN_POS, VideoClip.MAX_POS))
+        }
+    }
+
+    /** Resets all settings of the selected video clips (position and trims are kept). */
+    fun resetSelectedVideoClips() {
+        updateSelectedVideoClips { it.resetEffects() }
+    }
+
+    /**
+     * Applies a video [preset] (brightness/contrast/saturation/volume/speed
+     * bundle) to all selected video clips in one step.
+     */
+    fun applyVideoPresetToSelected(preset: VideoPreset) {
+        updateSelectedVideoClips { preset.applyTo(it) }
+    }
+
+    /**
+     * Sets the normalized crop window (0..1, relative to the source frame)
+     * of the selected video clips. Values are clamped by [VideoClip.normalized].
+     */
+    fun setSelectedVideoClipsCrop(x: Float, y: Float, w: Float, h: Float) {
+        updateSelectedVideoClips {
+            it.copy(cropX = x, cropY = y, cropW = w, cropH = h).normalized()
+        }
+    }
+
+    // ====================================================================
+    // VIDEO — thumbnails
+    // ====================================================================
+
+    /**
+     * Returns a cached thumbnail for the clip, or null while it loads.
+     * Call [loadThumbnailAsync] first; observe [thumbnailVersion] to redraw.
+     */
+    fun getThumbnail(clip: VideoClip, sourceTimeMs: Long, width: Int = 320): Bitmap? {
+        thumbnailVersion.value // subscribe
+        return thumbnailBitmaps["${clip.id}|$sourceTimeMs|$width"]
+    }
+
+    /** Loads a thumbnail into the cache in the background. */
+    fun loadThumbnailAsync(clip: VideoClip, sourceTimeMs: Long, width: Int = 320) {
+        val key = "${clip.id}|$sourceTimeMs|$width"
+        if (thumbnailBitmaps.containsKey(key)) return
+        thumbnailJob = viewModelScope.launch {
+            val bmp = thumbnailCache.getThumbnail(clip, sourceTimeMs, width)
+            if (bmp != null) {
+                thumbnailBitmaps[key] = bmp
+                _thumbnailVersion.value++
+            }
+        }
+    }
+
+    // ====================================================================
+    // VIDEO — export (MP4)
+    // ====================================================================
+
+    /**
+     * Renders the whole video project (video tracks composited + audio
+     * mixed) to an MP4 file and copies it to the destination SAF URI.
+     */
+    fun exportVideo(uri: Uri) {
+        val project = currentProject ?: return
+        if (project.allVideoClips.isEmpty()) {
+            _messages.value = "Nothing to export"
+            return
+        }
+        processingJob = viewModelScope.launch {
+            try {
+                Log.d(TAG, "exportVideo: start, setting processing state")
+                _processingState.value = ProcessingState.Processing(0f, "Rendering video...")
+                Log.d(TAG, "exportVideo: processing state set: ${_processingState.value}")
+                val tempOut = File(
+                    File(appModule.appContext.cacheDir, "renders").apply { mkdirs() },
+                    "export_${UUID.randomUUID()}.mp4",
+                )
+                val result = withContext(Dispatchers.IO) {
+                    appModule.exportVideoUseCase.exportProject(project, tempOut.absolutePath) { p ->
+                        _processingState.value =
+                            ProcessingState.Processing(p, "Rendering video...")
+                    }
+                }
+                val path = result.getOrNull()
+                if (path == null) {
+                    _messages.value = result.errorOrNull()?.userMessage() ?: "Export failed"
+                    return@launch
+                }
+
+                _processingState.value = ProcessingState.Processing(0.98f, "Saving...")
+                withContext(Dispatchers.IO) {
+                    appModule.appContext.contentResolver.openOutputStream(uri)?.use { os ->
+                        File(path).inputStream().use { input -> input.copyTo(os) }
+                    } ?: throw IllegalStateException("Cannot open output stream")
+                }
+                File(path).delete()
+
+                _processingState.value = ProcessingState.Idle
+                _uiState.value = EditorUiState.ExportSuccess(uri.toString())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Video export failed", e)
+                _processingState.value = ProcessingState.Idle
+                _messages.value = "Export failed: ${e.message}"
+            }
+        }
+    }
+
+    // ====================================================================
+    // CLEANUP
+    // ====================================================================
+
+    override fun onCleared() {
+        super.onCleared()
+        mixer.stop()
+        appModule.metronome.setEnabled(false)
+        videoPreviewPlayer.setPlaying(false)
+        Log.d(TAG, "EditorViewModel cleared")
+    }
+}
+
+/**
+ * What the video preview should show at the current playhead position.
+ *
+ * @property clipPath Source file of the base-track clip under the playhead
+ *   (null when the playhead is over a gap)
+ * @property sourceMs Position inside that source file, in milliseconds
+ * @property isPlaying Whether the transport is playing
+ * @property clipId ID of the clip under the playhead
+ */
+data class VideoPreviewState(
+    val clipPath: String?,
+    val sourceMs: Long,
+    val isPlaying: Boolean,
+    val clipId: String?,
+    /** Total rotation to display the clip upright (source metadata + user). */
+    val rotation: Int = 0,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    /** Display (post-rotation) dimensions of the clip, for the preview aspect. */
+    val displayWidth: Int = 0,
+    val displayHeight: Int = 0,
+) {
+    companion object {
+        val EMPTY = VideoPreviewState(null, 0L, false, null)
+    }
+}
+
+/**
+ * UI state for the editor screen.
+ */
+sealed class EditorUiState {
+
+    /** The editor is loading. */
+    object Loading : EditorUiState()
+
+    /** The editor is ready with a loaded project. */
+    data class Loaded(val project: Project) : EditorUiState()
+
+    /** An error occurred. */
+    data class Error(val message: String) : EditorUiState()
+
+    /** Export completed successfully. */
+    data class ExportSuccess(val filePath: String) : EditorUiState()
+}

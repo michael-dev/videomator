@@ -1,0 +1,194 @@
+# Videomator Git Ignore Rules
+# https://github.com/naxodlab/videomator
+
+---
+# Android & Gradle
+---
+
+# Android build outputs
+app/build/
+*.apk
+*.aab
+*.aar
+*.so
+
+# Gradle
+build/
+.gradle/
+local.properties
+
+# Gradle wrapper (COMMITTED: F-Droid and CI build with ./gradlew)
+# gradlew
+# gradlew.bat
+# gradle.properties is committed too (jvmargs/encoding only, no secrets)
+
+# Android Studio
+.idea/
+*.iml
+*.ipr
+
+# Android cache
+*.gradle
+
+---
+# Local Environment
+---
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Android SDK
+android-sdk/
+
+---
+# IDE
+---
+
+# Android Studio
+.idea/
+*.iml
+*.iws
+out/
+
+# Visual Studio Code
+.vscode/
+*.code-workspace
+
+# IntelliJ
+.idea/
+*.iml
+
+# Eclipse
+.bin/
+.gen/
+.metadata/
+.navigator/
+.org.bluej/
+.org.netbeans/
+
+---
+# macOS
+---
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Cursor backup
+Cursor.emplace
+
+---
+# Windows
+---
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+
+# Recycle Bin
+$RECYCLE.BIN/
+
+---
+# Linux
+---
+*~
+.nfs*
+
+---
+# Logs & Temporary Files
+---
+*.log
+*.swp
+*.swo
+*~
+.tmp
+.temp
+.cache
+
+---
+# Testing
+---
+# Android Studio profiling
+*.hprof
+
+# Test results
+**/build/reports/
+**/build/test-results/
+
+# NOTE: unit-test sources (app/src/test/**) are COMMITTED — do not ignore
+# them (the previous **/*Test* rule silently dropped them from the repo).
+
+---
+# Native/FFmpeg
+---
+# Native build outputs
+app/src/main/jniLibs/
+app/src/main/cpp/build/
+
+# FFmpeg source (if downloaded)
+ffmpeg/
+
+---
+# Documentation Build
+---
+docs/_build/
+docs/_site/
+
+---
+# Documentation (NEVER PUSHED — org policy)
+---
+/docs/
+
+---
+# OS Package Managers
+---
+# Homebrew
+**.brew*
+
+# npm
+node_modules/
+package-lock.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+---
+# Sensitive Files
+---
+# Keys and certificates
+*.jks
+*.keystore
+*.pem
+*.crt
+*.key
+
+# Configuration with secrets
+*.json
+!**/src/main/res/values/strings.xml
+!**/src/main/res/values/config.xml
+
+---
+# Project-Specific
+---
+
+# Temporary audio files
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.aac
+*.m4a
+*.tmp
+
+# Videomator specific
+/Videomator/
+
+---
+# Note: This .gitignore file is based on:
+# - Android GitIgnore: https://github.com/github/gitignore/blob/main/Global/Android.gitignore
+# - Kotlin GitIgnore: https://github.com/github/gitignore/blob/main/Global/Kotlin.gitignore
+# - Gradle GitIgnore: https://github.com/github/gitignore/blob/main/Global/Gradle.gitignore
+# - Custom rules for Videomator project

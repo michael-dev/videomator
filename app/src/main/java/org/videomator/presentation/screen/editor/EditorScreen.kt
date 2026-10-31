@@ -1,0 +1,2386 @@
+package org.videomator.presentation.screen.editor
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Redo
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import org.videomator.data.engine.playback.AudioPcmCache
+import org.videomator.domain.model.audio.ClipPreset
+import org.videomator.domain.model.audio.Project
+import org.videomator.domain.model.state.TimelineMarker
+import org.videomator.domain.model.audio.Track
+import org.videomator.domain.model.audio.TrackClip
+import org.videomator.domain.model.state.PlaybackState
+import org.videomator.domain.model.state.ProcessingState
+import org.videomator.domain.model.state.TimelineState
+import org.videomator.domain.model.video.VideoResolution
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Main editor screen for Videomator.
+ *
+ * Professional multi-track timeline with:
+ * - drag to move clips and drag edges to trim/extend with fingers;
+ * - tap a clip to open its settings (volume, pitch, speed, fades...);
+ * - real-time playback of the whole project;
+ * - import, split, merge, duplicate, delete;
+ * - save (project) and export (WAV/M4A).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorScreen(
+    viewModel: EditorViewModel,
+    onBackClick: () -> Unit = {},
+    onSettingsClick: () -> Unit = {},
+) {
+    val context = LocalContext.current
+
+    val uiState by viewModel.uiState.collectAsState()
+    val timelineState by viewModel.timelineState.collectAsState()
+    val playbackState by viewModel.playbackState.collectAsState()
+    val processingState by viewModel.processingState.collectAsState()
+    val selectedTrackId by viewModel.selectedTrackId.collectAsState()
+    val selectedClipIds by viewModel.selectedClipIds.collectAsState()
+    val selectedDropPoint by viewModel.selectedDropPoint.collectAsState()
+    val isDirty by viewModel.isDirty.collectAsState()
+    val canUndo by viewModel.canUndo.collectAsState()
+    val canRedo by viewModel.canRedo.collectAsState()
+    val loopRange by viewModel.loopRange.collectAsState()
+    val metronomeOn by viewModel.metronomeEnabled.collectAsState()
+
+    // Video state (video projects)
+    val selectedVideoTrackId by viewModel.selectedVideoTrackId.collectAsState()
+    val selectedVideoClipIds by viewModel.selectedVideoClipIds.collectAsState()
+    val selectedVideoDropPoint by viewModel.selectedVideoDropPoint.collectAsState()
+    val previewState by viewModel.previewState.collectAsState()
+
+    var showClipSettings by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showProjectSettings by remember { mutableStateOf(false) }
+    var showTopMenu by remember { mutableStateOf(false) }
+    var showRecordDialog by remember { mutableStateOf(false) }
+    var trackSettingsId by remember { mutableStateOf<Int?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+
+    // One-shot messages from the ViewModel (import done, ...)
+    val vmMessage by viewModel.messages.collectAsState()
+    LaunchedEffect(vmMessage) {
+        vmMessage?.let {
+            infoMessage = it
+            viewModel.consumeMessage()
+        }
+    }
+
+    // Transient info messages auto-dismiss after ~2 s (the dialog stays
+    // available for manual dismissal; errors are NOT auto-dismissed)
+    LaunchedEffect(infoMessage) {
+        if (infoMessage != null) {
+            kotlinx.coroutines.delay(2200)
+            infoMessage = null
+        }
+    }
+
+    // Target (track + position) for the next import: set by a per-track "+"
+    // before launching the picker; null = resolve via the selected drop point.
+    var pendingImportTarget by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+
+    // File picker (unified: audio + video, multi-select; the ViewModel routes
+    // each file by content type)
+    val importPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri>? ->
+        val picked = uris.orEmpty().filterNotNull()
+        if (picked.isNotEmpty()) {
+            val target = pendingImportTarget
+            pendingImportTarget = null
+            viewModel.importMediaList(picked, context, target?.first, target?.second)
+        }
+    }
+
+    val exportWavPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("audio/x-wav")
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.exportProject(uri, "wav")
+    }
+
+    val exportM4aPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("audio/mp4")
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.exportProject(uri, "m4a")
+    }
+
+    // Video import picker (multi-select; video files only)
+    val importVideoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri>? ->
+        val picked = uris.orEmpty().filterNotNull()
+        if (picked.isNotEmpty()) {
+            val target = pendingImportTarget
+            pendingImportTarget = null
+            viewModel.importMediaList(picked, context, target?.first, target?.second)
+        }
+    }
+
+    // Microphone permission (requested on first record tap)
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (viewModel.startRecording()) showRecordDialog = true
+        } else {
+            errorMessage = "Microphone permission denied"
+        }
+    }
+
+    fun requestRecord() {
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            if (viewModel.startRecording()) showRecordDialog = true
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Video export picker (renders the timeline to MP4)
+    val exportMp4Picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("video/mp4")
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.exportProject(uri, "mp4")
+    }
+
+    // React to one-shot UI states
+    LaunchedEffect(uiState) {
+        when (val s = uiState) {
+            is EditorUiState.Error -> errorMessage = s.message
+            is EditorUiState.ExportSuccess -> infoMessage = "Export completed"
+            else -> {}
+        }
+    }
+
+    errorMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { errorMessage = null },
+            title = { Text("Error") },
+            text = { Text(msg) },
+            confirmButton = {
+                Button(onClick = { errorMessage = null }) { Text("OK") }
+            }
+        )
+    }
+
+    infoMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { infoMessage = null },
+            title = { Text("Done") },
+            text = { Text(msg) },
+            confirmButton = {
+                Button(onClick = { infoMessage = null }) { Text("OK") }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        val videoCount = selectedVideoClipIds.size
+        val audioCount = selectedClipIds.size
+        var ripple by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete clips") },
+            text = {
+                Column {
+                    Text("Delete ${videoCount + audioCount} selected clip(s)?")
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = ripple, onCheckedChange = { ripple = it })
+                        Text(
+                            "Close gaps (ripple delete)",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showDeleteConfirm = false
+                    if (videoCount > 0) viewModel.deleteSelectedVideoClips(ripple)
+                    if (audioCount > 0) viewModel.deleteSelectedClips(ripple)
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Recording dialog: live timer + mic level meter
+    if (showRecordDialog) {
+        val level by viewModel.micLevel.collectAsState()
+        var elapsedMs by remember { mutableStateOf(0L) }
+        LaunchedEffect(Unit) {
+            val start = System.currentTimeMillis()
+            while (true) {
+                elapsedMs = System.currentTimeMillis() - start
+                kotlinx.coroutines.delay(100)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = {
+                viewModel.cancelRecording()
+                showRecordDialog = false
+            },
+            title = { Text("Recording") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        formatTimeMs(elapsedMs),
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(
+                        progress = level.coerceIn(0f, 1f),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "Microphone level",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showRecordDialog = false
+                    viewModel.stopRecordingAndAdd()
+                }) { Text("Stop & add") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showRecordDialog = false
+                    viewModel.cancelRecording()
+                }) { Text("Discard") }
+            }
+        )
+    }
+
+    if (showExportDialog) {
+        val project = (uiState as? EditorUiState.Loaded)?.project
+        val hasVideo = project?.hasVideoClips == true
+        val hasAudio = project?.hasAudioContent == true
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            title = { Text("Export project") },
+            text = {
+                Text(
+                    when {
+                        hasVideo && hasAudio ->
+                            "Render the video timeline to MP4 (H.264 + AAC), or mix the audio down to WAV/M4A."
+                        hasVideo ->
+                            "Render the whole timeline (video tracks + audio) to an MP4 file (H.264 + AAC)."
+                        else ->
+                            "Mix down the whole timeline to a single audio file."
+                    }
+                )
+            },
+            confirmButton = {
+                Column(modifier = Modifier.padding(bottom = 8.dp)) {
+                    if (hasVideo) {
+                        Button(onClick = {
+                            showExportDialog = false
+                            exportMp4Picker.launch(exportFileName("mp4"))
+                        }) { Text("MP4 (H.264 + AAC)") }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    if (hasAudio) {
+                        Button(onClick = {
+                            showExportDialog = false
+                            exportWavPicker.launch(exportFileName("wav"))
+                        }) { Text("WAV (lossless)") }
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(onClick = {
+                            showExportDialog = false
+                            exportM4aPicker.launch(exportFileName("m4a"))
+                        }) { Text("M4A / AAC") }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExportDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Project settings dialog (rename, video output resolution / frame rate)
+    if (showProjectSettings) {
+        val project = (uiState as? EditorUiState.Loaded)?.project
+        if (project != null) {
+            ProjectSettingsDialog(
+                project = project,
+                onDismiss = { showProjectSettings = false },
+                onApply = { name, resolution, frameRate, tempo, quality ->
+                    viewModel.applyProjectSettings(name, resolution, frameRate, tempo, quality)
+                },
+            )
+        } else {
+            showProjectSettings = false
+        }
+    }
+
+    // Track settings sheet (opened by long-pressing a track header)
+    trackSettingsId?.let { tid ->
+        TrackSettingsSheet(
+            trackId = tid,
+            viewModel = viewModel,
+            onDismiss = { trackSettingsId = null },
+        )
+    }
+
+    // Clip settings sheet (opened by the gear button in the function bar)
+    if (showClipSettings && selectedVideoClipIds.isNotEmpty()) {
+        VideoClipSettingsSheet(
+            viewModel = viewModel,
+            onDismiss = { showClipSettings = false },
+            onDelete = {
+                showClipSettings = false
+                showDeleteConfirm = true
+            }
+        )
+    } else if (showClipSettings && selectedClipIds.isNotEmpty()) {
+        ClipSettingsSheet(
+            viewModel = viewModel,
+            onDismiss = { showClipSettings = false },
+            onDelete = {
+                showClipSettings = false
+                showDeleteConfirm = true
+            }
+        )
+    }
+
+    // Root Box: the processing overlay is its last child, so it is always
+    // composed and drawn above the editor content regardless of the parent
+    // layout provided by the NavHost.
+    Box(modifier = Modifier.fillMaxSize()) {
+        when (val state = uiState) {
+            EditorUiState.Loading -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            is EditorUiState.Loaded -> {
+                val project = state.project
+                // Viewport width in dp (screen minus the track-header column),
+                // for the zoom-to-fit button
+                val screenDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+                val timelineViewportDp = (screenDp - 88).coerceAtLeast(200).toFloat()
+                val selectionCount = selectedClipIds.size + selectedVideoClipIds.size
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    project.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isDirty) {
+                                    Text(
+                                        "unsaved changes",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onBackClick) {
+                                Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = {
+                                viewModel.saveProject { path ->
+                                    infoMessage = if (path != null) "Project saved" else "Save failed"
+                                }
+                            }) {
+                                Icon(Icons.Filled.Check, contentDescription = "Save project")
+                            }
+                            TextButton(onClick = { showExportDialog = true }) {
+                                Text("Export")
+                            }
+                            IconButton(onClick = onSettingsClick) {
+                                Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                            }
+                            IconButton(onClick = {
+                                // Top "+": unified import — audio and video files are
+                                // both accepted and routed by content type.
+                                pendingImportTarget = null
+                                importPicker.launch(arrayOf("audio/*", "video/*"))
+                            }) {
+                                Icon(
+                                    Icons.Filled.Add,
+                                    contentDescription = "Import audio or video"
+                                )
+                            }
+                            IconButton(onClick = { showTopMenu = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                            }
+                            DropdownMenu(
+                                expanded = showTopMenu,
+                                onDismissRequest = { showTopMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Project settings") },
+                                    onClick = {
+                                        showTopMenu = false
+                                        showProjectSettings = true
+                                    }
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                        )
+                    )
+
+                    TransportBar(
+                        isPlaying = playbackState is PlaybackState.Playing,
+                        playheadMsFlow = viewModel.playheadMs,
+                        durationMs = project.totalDurationMs,
+                        snapEnabled = timelineState.snapToGrid,
+                        canSplit = selectionCount > 0,
+                        canMerge = selectedClipIds.size >= 2 || selectedVideoClipIds.size >= 2,
+                        canOpenClipSettings = selectionCount > 0,
+                        selectionCount = selectionCount,
+                        canUndo = canUndo,
+                        canRedo = canRedo,
+                        onPlayPause = { viewModel.togglePlayback() },
+                        onStop = { viewModel.stopPlayback(0) },
+                        onZoomIn = { viewModel.setZoom(timelineState.zoomLevel * 1.6f) },
+                        onZoomOut = { viewModel.setZoom(timelineState.zoomLevel / 1.6f) },
+                        onFit = {
+                            // Re-enable adaptive fit: the whole project re-enters the view
+                            viewModel.fitToContent(timelineViewportDp)
+                        },
+                        onToggleSnap = { viewModel.toggleSnap() },
+                        onAddTrack = { viewModel.addTrack() },
+                        onAddVideoTrack = if (project.videoTracks.isNotEmpty()) ({ viewModel.addVideoTrack() }) else null,
+                        onSplit = {
+                            if (selectedVideoClipIds.isNotEmpty()) {
+                                viewModel.splitSelectedVideoAtPlayhead()
+                            } else {
+                                viewModel.splitSelectedAtPlayhead()
+                            }
+                        },
+                        onMerge = {
+                            if (selectedVideoClipIds.isNotEmpty()) {
+                                viewModel.mergeSelectedVideoClips()
+                            } else {
+                                viewModel.mergeSelectedClips()
+                            }
+                        },
+                        onOpenClipSettings = { showClipSettings = true },
+                        onDeleteSelected = { showDeleteConfirm = true },
+                        onDuplicateSelected = {
+                            if (selectedVideoClipIds.isNotEmpty()) viewModel.duplicateSelectedVideoClips()
+                            if (selectedClipIds.isNotEmpty()) viewModel.duplicateSelectedClips()
+                        },
+                        onSelectAll = { viewModel.selectAllClips() },
+                        onUndo = { viewModel.undo() },
+                        onRedo = { viewModel.redo() },
+                        onRecord = { requestRecord() },
+                        onAddMarker = { viewModel.addMarkerAtPlayhead() },
+                        loopRange = loopRange,
+                        onToggleLoopStart = { viewModel.toggleLoopStart() },
+                        onToggleLoopEnd = { viewModel.toggleLoopEnd() },
+                        onClearLoop = { viewModel.clearLoop() },
+                        metronomeOn = metronomeOn,
+                        onToggleMetronome = { viewModel.setMetronomeEnabled(!metronomeOn) },
+                        onSplitAll = { viewModel.splitAllAtPlayhead() },
+                        // Nudge step: one grid step, capped at 1 s so a coarse
+                        // grid (zoomed out) does not move clips by minutes
+                        onNudgeBack = {
+                            viewModel.nudgeSelectedClips(-timelineState.gridSizeMs.coerceIn(10L, 1000L))
+                        },
+                        onNudgeForward = {
+                            viewModel.nudgeSelectedClips(timelineState.gridSizeMs.coerceIn(10L, 1000L))
+                        },
+                        onZoomToSelection = { viewModel.zoomToSelection(timelineViewportDp) },
+                    )
+
+                    if (project.videoTracks.isNotEmpty()) {
+                        // Video section: preview player + video/audio timeline
+                        VideoPreview(
+                            player = viewModel.videoPreviewPlayer,
+                            previewState = previewState,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                        VideoTimelineArea(
+                            project = project,
+                            viewModel = viewModel,
+                            timelineState = timelineState,
+                            selectedVideoTrackId = selectedVideoTrackId,
+                            selectedVideoClipIds = selectedVideoClipIds,
+                            selectedVideoDropPoint = selectedVideoDropPoint,
+                            selectedTrackId = selectedTrackId,
+                            selectedClipIds = selectedClipIds,
+                            selectedDropPoint = selectedDropPoint,
+                            onVideoClipTap = { clipId -> viewModel.selectVideoClip(clipId, true) },
+                            onVideoLaneTap = { trackId, ms -> viewModel.selectVideoDropPoint(trackId, ms) },
+                            onAudioClipTap = { clipId -> viewModel.selectClip(clipId, true) },
+                            onAudioLaneTap = { trackId, ms -> viewModel.selectDropPoint(trackId, ms) },
+                            onEmptyTap = { viewModel.clearSelections() },
+                            onImportVideoAt = { trackId, ms ->
+                                pendingImportTarget = trackId to ms
+                                importVideoPicker.launch(arrayOf("video/*"))
+                            },
+                            onImportAudioAt = { trackId, ms ->
+                                pendingImportTarget = trackId to ms
+                                importPicker.launch(arrayOf("audio/*", "video/*"))
+                            },
+                            onSeek = { viewModel.seekTo(it) },
+                            onTrackLongPress = { trackSettingsId = it }
+                        )
+                    } else {
+                        TimelineArea(
+                            project = project,
+                            viewModel = viewModel,
+                            timelineState = timelineState,
+                            selectedTrackId = selectedTrackId,
+                            selectedClipIds = selectedClipIds,
+                            selectedDropPoint = selectedDropPoint,
+                            // Tap: toggle the clip in the selection (keeps the other
+                            // selected clips, deselects an already selected one).
+                            onClipTap = { clipId -> viewModel.selectClip(clipId, true) },
+                            onLaneTap = { trackId, ms -> viewModel.selectDropPoint(trackId, ms) },
+                            onEmptyTap = { viewModel.clearSelections() },
+                            onImportAt = { trackId, ms ->
+                                pendingImportTarget = trackId to ms
+                                importPicker.launch(arrayOf("audio/*", "video/*"))
+                            },
+                            onSeek = { viewModel.seekTo(it) },
+                            onTrackLongPress = { trackSettingsId = it }
+                        )
+                    }
+                }
+            }
+
+            is EditorUiState.Error -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "Error: ${state.message}",
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                        Button(onClick = { viewModel.newProject() }) { Text("New project") }
+                    }
+                }
+            }
+
+            else -> {}
+        }
+
+        // Processing overlay — last child of the root Box, so it is always
+        // composed and drawn above the editor content (modal while an
+        // operation is running). Long operations (export/merge) can be
+        // cancelled: the render loops check the coroutine context.
+        if (processingState.isProcessing) {
+            val message = (processingState as? ProcessingState.Processing)?.message ?: "Working..."
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(100f)
+                    .background(Color.Black.copy(alpha = 0.5f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 6.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        Text(message, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(onClick = { viewModel.cancelProcessing() }) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun exportFileName(ext: String): String =
+    "videomator_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())}.$ext"
+
+// ==========================================================================
+// Transport bar
+// ==========================================================================
+
+@Composable
+internal fun TransportBar(
+    isPlaying: Boolean,
+    playheadMsFlow: StateFlow<Long>,
+    durationMs: Long,
+    snapEnabled: Boolean,
+    canSplit: Boolean,
+    canMerge: Boolean,
+    canOpenClipSettings: Boolean,
+    selectionCount: Int,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onPlayPause: () -> Unit,
+    onStop: () -> Unit,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onFit: () -> Unit,
+    onToggleSnap: () -> Unit,
+    onAddTrack: () -> Unit,
+    onAddVideoTrack: (() -> Unit)? = null,
+    onSplit: () -> Unit,
+    onMerge: () -> Unit,
+    onOpenClipSettings: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    onDuplicateSelected: () -> Unit,
+    onSelectAll: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onRecord: () -> Unit,
+    onAddMarker: () -> Unit,
+    loopRange: Pair<Long, Long>?,
+    onToggleLoopStart: () -> Unit,
+    onToggleLoopEnd: () -> Unit,
+    onClearLoop: () -> Unit,
+    metronomeOn: Boolean,
+    onToggleMetronome: () -> Unit,
+    onSplitAll: () -> Unit,
+    onNudgeBack: () -> Unit,
+    onNudgeForward: () -> Unit,
+    onZoomToSelection: () -> Unit,
+) {
+    // Collected here (not in the parent) so the transport bar is the only
+    // part that recomposes on playhead ticks during playback
+    val positionMs by playheadMsFlow.collectAsState()
+    Surface(tonalElevation = 2.dp) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                FilledIconButton(
+                    onClick = onPlayPause,
+                    modifier = Modifier.size(44.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    )
+                ) {
+                    if (isPlaying) {
+                        Text("❚❚", style = MaterialTheme.typography.titleMedium)
+                    } else {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = "Play",
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onStop, modifier = Modifier.size(40.dp)) {
+                    Text("■", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    text = "${formatTimeMs(positionMs)} / ${formatTimeMs(durationMs)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                // A-B loop marks at the playhead
+                AssistChip(
+                    text = "A${loopRange?.let { " " + formatTimeMs(it.first) } ?: ""}"
+                , onClick = onToggleLoopStart)
+                AssistChip(
+                    text = "B${loopRange?.let { " " + formatTimeMs(it.second) } ?: ""}"
+                , onClick = onToggleLoopEnd)
+                if (loopRange != null) {
+                    AssistChip(text = "Loop ×", onClick = onClearLoop)
+                }
+                // Marker at the playhead (flags on the ruler)
+                IconButton(onClick = onAddMarker, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Flag, contentDescription = "Add marker at playhead")
+                }
+                // Metronome toggle
+                IconButton(onClick = onToggleMetronome, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Filled.MusicNote,
+                        contentDescription = "Metronome",
+                        tint = if (metronomeOn) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = onUndo,
+                    enabled = canUndo,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(Icons.Filled.Undo, contentDescription = "Undo")
+                }
+                IconButton(
+                    onClick = onRedo,
+                    enabled = canRedo,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(Icons.Filled.Redo, contentDescription = "Redo")
+                }
+                IconButton(onClick = onZoomOut, modifier = Modifier.size(40.dp)) { Text("–") }
+                IconButton(onClick = onZoomIn, modifier = Modifier.size(40.dp)) { Text("+") }
+                TextButton(onClick = onFit, modifier = Modifier.size(52.dp)) {
+                    Text("Fit", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Contextual selection actions: shown when at least one clip
+                // (audio or video) is selected — single or multi selection.
+                if (selectionCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            "$selectionCount selected",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    IconButton(onClick = onSelectAll, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Filled.SelectAll, contentDescription = "Select all clips")
+                    }
+                    IconButton(onClick = onDuplicateSelected, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = "Duplicate selected")
+                    }
+                    // Trash: deletes the single selected clip or the whole
+                    // multi-selection (with confirmation dialog).
+                    IconButton(onClick = onDeleteSelected, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = "Delete selected clips",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    // Fine positioning of the selection by one grid step
+                    IconButton(onClick = onNudgeBack, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Filled.ChevronLeft, contentDescription = "Nudge selection left")
+                    }
+                    IconButton(onClick = onNudgeForward, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Filled.ChevronRight, contentDescription = "Nudge selection right")
+                    }
+                    AssistChip(text = "Zoom sel", onClick = onZoomToSelection)
+                }
+                // Mic: records from the microphone into a new clip at the playhead
+                IconButton(onClick = onRecord, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Mic, contentDescription = "Record audio")
+                }
+                AssistChip(
+                    text = if (snapEnabled) "Snap: on" else "Snap: off",
+                    onClick = onToggleSnap
+                )
+                // Gear: opens the functions sheet (volume, pitch, speed,
+                // fades) for the selected clips.
+                IconButton(
+                    onClick = onOpenClipSettings,
+                    enabled = canOpenClipSettings,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Settings,
+                        contentDescription = "Clip functions (volume, pitch, speed, fades)",
+                    )
+                }
+                AssistChip(text = "Split", onClick = onSplit, enabled = canSplit)
+                AssistChip(text = "Split all", onClick = onSplitAll, enabled = durationMs > 0)
+                AssistChip(text = "Merge", onClick = onMerge, enabled = canMerge)
+                Spacer(Modifier.width(8.dp))
+                AssistChip(text = "+ Track", onClick = onAddTrack)
+                // Video projects: add an overlay (PiP) video track
+                if (onAddVideoTrack != null) {
+                    AssistChip(text = "+ Video", onClick = onAddVideoTrack)
+                }
+            }
+        }
+    }
+}
+
+/** Small text chip used as a toolbar button. */
+@Composable
+internal fun AssistChip(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (enabled) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        modifier = Modifier.clickable(enabled = enabled) { onClick() }
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+}
+
+// ==========================================================================
+// Timeline
+// ==========================================================================
+
+/** State of a cross-track clip drag (long-press and drag). */
+internal data class ClipDragState(
+    val clip: TrackClip,
+    val fromTrackId: Int,
+    val color: Long,
+    val xMs: Float,
+    val yPx: Float,
+)
+
+/** Base dp per second of audio at zoom 1 (shared constant). */
+private const val BASE_DP_PER_SEC = TimelineState.BASE_DP_PER_SEC
+
+@Composable
+private fun TimelineArea(
+    project: Project,
+    viewModel: EditorViewModel,
+    timelineState: TimelineState,
+    selectedTrackId: Int?,
+    selectedClipIds: Set<String>,
+    selectedDropPoint: Pair<Int, Long>?,
+    onClipTap: (String) -> Unit,
+    onLaneTap: (Int, Long) -> Unit,
+    onEmptyTap: () -> Unit,
+    onImportAt: (Int, Long) -> Unit,
+    onSeek: (Long) -> Unit,
+    onTrackLongPress: (Int) -> Unit = {},
+) {
+    val density = LocalDensity.current
+    val hScroll = rememberScrollState()
+    val vScroll = rememberScrollState()
+    val gestureScope = rememberCoroutineScope()
+
+    // dp per ms, and the same scale in raw pixels (for pointer events)
+    val dpPerMs: Float = BASE_DP_PER_SEC * timelineState.zoomLevel / 1000f
+    val pxPerMs: Float = dpPerMs * density.density
+
+    val contentWidthMs = maxOf(project.totalDurationMs + 3000L, 30000L)
+    val contentWidth = (contentWidthMs * dpPerMs).dp
+
+    val rulerHeight = 36.dp
+    val trackHeight = 76.dp
+    val headerWidth = 88.dp
+    val tracksHeight = (trackHeight.value * project.tracks.size).dp
+    val laneHeightPx = with(density) { trackHeight.toPx() }
+
+    // Visible width of the timeline viewport (for playhead auto-scroll)
+    var viewportWidthPx by remember { mutableStateOf(0) }
+
+    // Cross-track drag state (long-press + drag)
+    var dragState by remember { mutableStateOf<ClipDragState?>(null) }
+
+    // Adaptive zoom: fit the whole project until the user zooms manually
+    LaunchedEffect(project.id, viewportWidthPx) {
+        if (viewportWidthPx > 0 && viewModel.shouldAutoFit()) {
+            val viewportDp = with(density) { viewportWidthPx.toDp() }.value
+            viewModel.fitToContent(viewportDp)
+        }
+    }
+
+    // Scroll requests from the ViewModel (e.g. zoom-to-selection): each request
+    // fires once (keyed only on the request, so later zoom changes do not
+    // re-scroll to a stale position)
+    val scrollReq by viewModel.scrollToMs.collectAsState()
+    LaunchedEffect(scrollReq) {
+        val req = scrollReq ?: return@LaunchedEffect
+        val targetPx = (req.second * pxPerMs).toInt() - (40f * density.density).toInt()
+        hScroll.animateScrollTo(targetPx.coerceAtLeast(0))
+    }
+
+    fun snap(t: Long): Long {
+        if (!timelineState.snapToGrid) return t
+        // Pro behavior: snap to clip edges, playhead and origin when close,
+        // otherwise to the adaptive grid
+        val edges = buildList {
+            add(0L)
+            add(viewModel.playheadMs.value) // read without subscribing (no recomposition)
+            project.allClips.forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
+            project.allVideoClips.forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
+        }
+        val thresholdMs = (12f * density.density) / pxPerMs
+        val nearest = edges.minByOrNull { kotlin.math.abs(it - t) }
+        if (nearest != null && kotlin.math.abs(nearest - t) <= thresholdMs) return nearest
+        if (timelineState.gridSizeMs > 0) {
+            return (t.toDouble() / timelineState.gridSizeMs).roundToInt() * timelineState.gridSizeMs
+        }
+        return t
+    }
+
+    fun endClipDrag() {
+        val ds = dragState ?: return
+        dragState = null
+        if (project.tracks.isEmpty()) return
+        val targetLane = ((ds.yPx + laneHeightPx / 2) / laneHeightPx)
+            .roundToInt()
+            .coerceIn(0, project.tracks.lastIndex)
+        val targetTrackId = project.tracks[targetLane].id
+        val targetOffset = snap(ds.xMs.toLong()).coerceAtLeast(0)
+        // Long-press without movement: nothing to commit.
+        if (targetTrackId == ds.fromTrackId && targetOffset == ds.clip.offsetMs) return
+        viewModel.moveClipToTrack(ds.fromTrackId, targetTrackId, ds.clip.id, targetOffset)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Ruler (synchronized with the tracks' horizontal scroll)
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.width(headerWidth).height(rulerHeight))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(rulerHeight)
+                    .horizontalScroll(hScroll)
+            ) {
+                RulerCanvas(
+                    widthDp = contentWidth,
+                    pxPerMs = pxPerMs,
+                    markers = project.markers,
+                    onSeek = onSeek,
+                    onMarkerTap = { id ->
+                        project.markers.find { it.id == id }?.let { viewModel.seekToMarker(it) }
+                    },
+                    onMarkerLongPress = { id -> viewModel.removeMarker(id) },
+                    onRangeSelect = { a, b -> viewModel.selectClipsInRange(a, b) }
+                )
+                // Playhead isolated in its own composable: only this line
+                // recomposes on playhead ticks, not the whole ruler/tracks
+                PlayheadLine(viewModel, pxPerMs, rulerHeight)
+            }
+        }
+
+        // Tracks
+        Row(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .width(headerWidth)
+                    .fillMaxHeight()
+                    .verticalScroll(vScroll)
+            ) {
+                project.tracks.forEach { track ->
+                    TrackHeader(
+                        track = track,
+                        selected = track.id == selectedTrackId,
+                        height = trackHeight,
+                        onToggleMute = { viewModel.toggleTrackMute(track.id) },
+                        onToggleSolo = { viewModel.toggleTrackSolo(track.id) },
+                        onSelect = { viewModel.selectTrack(track.id) },
+                        onRemove = { viewModel.removeTrack(track.id) },
+                        onVolumeChange = { viewModel.setTrackVolume(track.id, it) },
+                        onLongPress = { onTrackLongPress(track.id) }
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    // NOTE: must stay BEFORE the scroll modifiers — placed
+                    // after them it would measure the scrollable content
+                    // (contentWidth), not the viewport.
+                    .onSizeChanged { viewportWidthPx = it.width }
+                    .horizontalScroll(hScroll)
+                    .verticalScroll(vScroll)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(contentWidth)
+                        .height(tracksHeight)
+                        .pointerInput(Unit) {
+                            detectTapGestures { offset ->
+                                // Tap on an empty lane area: select the drop
+                                // point (track + position) for the next import.
+                                if (project.tracks.isEmpty()) {
+                                    onEmptyTap()
+                                } else {
+                                    val lane = (offset.y / laneHeightPx).toInt()
+                                        .coerceIn(0, project.tracks.lastIndex)
+                                    val ms = snap((offset.x / pxPerMs).toLong().coerceAtLeast(0))
+                                    onLaneTap(project.tracks[lane].id, ms)
+                                }
+                            }
+                        }
+                        // Pinch to zoom the timeline (two fingers)
+                        .pointerInput(timelineState.zoomLevel) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var pinch = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.size >= 2) {
+                                        val z = event.calculateZoom()
+                                        if (z != 1f) {
+                                            pinch = true
+                                            // Squared factor: one pinch covers
+                                            // a wide zoom range without tiring.
+                                            val factor = z * z
+                                            val oldZoom = timelineState.zoomLevel
+                                            viewModel.setZoom(oldZoom * factor)
+                                            // Keep the left edge of the viewport stable
+                                            val ratio = (oldZoom * z).coerceIn(
+                                                TimelineState.MIN_ZOOM,
+                                                TimelineState.MAX_ZOOM,
+                                            ) / oldZoom
+                                            gestureScope.launch {
+                                                hScroll.scrollTo(
+                                                    (hScroll.value * ratio).toInt().coerceAtLeast(0),
+                                                )
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    } else if (pinch && pressed.size < 2) {
+                                        break
+                                    }
+                                    if (pressed.isEmpty()) break
+                                }
+                            }
+                        }
+                ) {
+                    Column {
+                        project.tracks.forEachIndexed { laneIndex, track ->
+                            TrackLane(
+                                track = track,
+                                laneIndex = laneIndex,
+                                laneHeightPx = laneHeightPx,
+                                viewModel = viewModel,
+                                dpPerMs = dpPerMs,
+                                pxPerMs = pxPerMs,
+                                height = trackHeight,
+                                snapEnabled = timelineState.snapToGrid,
+                                gridSizeMs = timelineState.gridSizeMs,
+                                selectedClipIds = selectedClipIds,
+                                dropPointMs = selectedDropPoint
+                                    ?.takeIf { it.first == track.id }?.second,
+                                onImportAt = onImportAt,
+                                onClipTap = onClipTap,
+                                onClipSelect = { clipId -> viewModel.selectClip(clipId, false) },
+                                onClipDragStart = { clip ->
+                                    dragState = ClipDragState(
+                                        clip = clip,
+                                        fromTrackId = track.id,
+                                        color = track.color,
+                                        xMs = clip.offsetMs.toFloat(),
+                                        yPx = laneIndex * laneHeightPx,
+                                    )
+                                },
+                                onClipDragUpdate = { dxMs, dyPx ->
+                                    dragState = dragState?.let { ds ->
+                                        ds.copy(
+                                            xMs = (ds.xMs + dxMs).coerceAtLeast(0f),
+                                            yPx = (ds.yPx + dyPx).coerceIn(
+                                                -laneHeightPx / 2f,
+                                                laneHeightPx * (project.tracks.size - 0.5f),
+                                            ),
+                                        )
+                                    }
+                                },
+                                onClipDragEnd = { endClipDrag() },
+                                onClipDragCancel = { dragState = null },
+                            )
+                        }
+                    }
+
+                    // Playhead line over the whole lanes area (+ auto-scroll
+                    // while playing, handled inside PlayheadLine)
+                    PlayheadLine(
+                        viewModel = viewModel,
+                        pxPerMs = pxPerMs,
+                        height = tracksHeight,
+                        followPlayhead = true,
+                        hScroll = hScroll,
+                        viewportWidthPx = viewportWidthPx,
+                    )
+
+                    // Ghost of a clip being dragged across layers
+                    dragState?.let { ds ->
+                        val ghostWidth = (ds.clip.timelineDurationMs * dpPerMs).dp
+                        Box(
+                            modifier = Modifier
+                                .offset(
+                                    x = (ds.xMs * dpPerMs).dp,
+                                    y = with(density) { ds.yPx.toDp() },
+                                )
+                                .width(ghostWidth.coerceAtLeast(6.dp))
+                                .height(trackHeight - 8.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(ds.color).copy(alpha = 0.65f))
+                                .border(2.dp, Color.White, RoundedCornerShape(6.dp))
+                                .padding(4.dp)
+                        ) {
+                            Text(
+                                ds.clip.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Empty project hint
+                    if (!project.hasClips) {
+                        Text(
+                            "Tap a \"+\" (on a track or in the top bar) to import audio files",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF9E9E9E),
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 16.dp, top = 12.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==========================================================================
+// Ruler
+// ==========================================================================
+
+@Composable
+internal fun RulerCanvas(
+    widthDp: Dp,
+    pxPerMs: Float,
+    markers: List<TimelineMarker> = emptyList(),
+    onSeek: (Long) -> Unit,
+    onMarkerTap: ((String) -> Unit)? = null,
+    onMarkerLongPress: ((String) -> Unit)? = null,
+    onRangeSelect: ((Long, Long) -> Unit)? = null,
+) {
+    val density = LocalDensity.current
+    // Active range selection (long-press + drag on the ruler), in px
+    var rangeSel by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+
+    Box(
+        modifier = Modifier
+            .width(widthDp)
+            .height(36.dp)
+            .background(Color(0xFF2B2B2B))
+            .pointerInput(pxPerMs, markers, onRangeSelect != null) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    var rangeStartX: Float? = null
+                    var scrubbing = false
+                    while (true) {
+                        val event = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            awaitPointerEvent()
+                        }
+                        if (event == null) {
+                            // Long-press elapsed: delete a marker when pressed on
+                            // one, otherwise begin a range selection.
+                            val marker = markers.minByOrNull {
+                                kotlin.math.abs(it.positionMs * pxPerMs - startX)
+                            }
+                            val hitMarker = marker != null &&
+                                kotlin.math.abs(marker.positionMs * pxPerMs - startX) <= 10f * density.density
+                            if (hitMarker && onMarkerLongPress != null) {
+                                onMarkerLongPress(marker!!.id)
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    if (ev.changes.none { it.pressed }) break
+                                    ev.changes.forEach { it.consume() }
+                                }
+                                break
+                            }
+                            if (onRangeSelect != null && !scrubbing) {
+                                rangeStartX = startX
+                                rangeSel = startX to startX
+                            }
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                if (ev.changes.none { it.pressed }) {
+                                    val r = rangeSel
+                                    val start = rangeStartX
+                                    if (r != null && start != null && onRangeSelect != null) {
+                                        val endX = ev.changes.firstOrNull()?.position?.x ?: r.second
+                                        val a = (minOf(start, endX) / pxPerMs).toLong().coerceAtLeast(0)
+                                        val b = (maxOf(start, endX) / pxPerMs).toLong().coerceAtLeast(0)
+                                        if (b - a >= 20L) onRangeSelect(a, b)
+                                    }
+                                    rangeSel = null
+                                    break
+                                }
+                                ev.changes.forEach { it.consume() }
+                                if (rangeStartX != null) {
+                                    rangeSel = rangeStartX to ev.changes.first().position.x
+                                } else if (scrubbing) {
+                                    // Long scrub: keep seeking after the long-press timeout
+                                    onSeek((ev.changes.first().position.x / pxPerMs).toLong().coerceAtLeast(0))
+                                }
+                            }
+                            break
+                        }
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) {
+                            // Released: plain tap (seek or marker tap)
+                            if (!scrubbing && rangeStartX == null) {
+                                val x = event.changes.first().position.x
+                                val marker = markers.minByOrNull {
+                                    kotlin.math.abs(it.positionMs * pxPerMs - x)
+                                }
+                                val hitMarker = marker != null &&
+                                    kotlin.math.abs(marker.positionMs * pxPerMs - x) <= 10f * density.density
+                                if (hitMarker && onMarkerTap != null) {
+                                    onMarkerTap(marker!!.id)
+                                } else {
+                                    onSeek((x / pxPerMs).toLong().coerceAtLeast(0))
+                                }
+                            }
+                            break
+                        }
+                        val c = pressed.first()
+                        if (!scrubbing &&
+                            kotlin.math.abs(c.position.x - startX) > viewConfiguration.touchSlop
+                        ) {
+                            scrubbing = true
+                        }
+                        c.consume()
+                        if (scrubbing) {
+                            onSeek((c.position.x / pxPerMs).toLong().coerceAtLeast(0))
+                        }
+                    }
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val width = size.width
+            // Tick spacing: smallest candidate >= 60 dp
+            val minSpacingPx = 60f * density.density
+            val candidateSteps = longArrayOf(
+                100, 250, 500, 1000, 2000, 5000, 10000, 30000, 60000,
+                120000, 300000, 600000, 1800000, 3600000,
+            )
+            val stepMs = candidateSteps.firstOrNull { s -> s * pxPerMs >= minSpacingPx } ?: 3600000L
+
+            val paint = android.graphics.Paint().apply {
+                color = android.graphics.Color.WHITE
+                textSize = 10f * density.density
+                isAntiAlias = true
+            }
+            var t = 0L
+            while (true) {
+                val x = t * pxPerMs
+                if (x > width) break
+                drawLine(
+                    color = Color(0xFF666666),
+                    start = Offset(x, size.height * 0.55f),
+                    end = Offset(x, size.height),
+                    strokeWidth = 1f
+                )
+                drawContext.canvas.nativeCanvas.drawText(
+                    formatTimeMs(t),
+                    x + 4f * density.density,
+                    size.height * 0.45f,
+                    paint
+                )
+                t += stepMs
+                if (t > 24L * 60 * 60 * 1000) break
+            }
+
+            // Range selection highlight
+            rangeSel?.let { (a, b) ->
+                drawRect(
+                    color = Color(0x66FFB300),
+                    topLeft = Offset(minOf(a, b), 0f),
+                    size = androidx.compose.ui.geometry.Size(kotlin.math.abs(b - a), size.height),
+                )
+            }
+
+            // Marker flags
+            for (m in markers) {
+                val x = m.positionMs * pxPerMs
+                if (x < -12f || x > width + 12f) continue
+                val c = Color(m.color)
+                drawLine(
+                    color = c,
+                    start = Offset(x, size.height),
+                    end = Offset(x, size.height * 0.3f),
+                    strokeWidth = 2f
+                )
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(x, size.height * 0.3f)
+                    lineTo(x + 11f, size.height * 0.3f + 5.5f)
+                    lineTo(x, size.height * 0.3f + 11f)
+                    close()
+                }
+                drawPath(path, c)
+            }
+        }
+    }
+}
+
+/**
+ * The red playhead line. It collects [EditorViewModel.playheadMs] itself, so
+ * during playback only this tiny composable recomposes — not the ruler ticks
+ * or the clip lanes. With [followPlayhead] it also auto-scrolls the shared
+ * [hScroll] to keep the playhead visible while playing.
+ */
+@Composable
+internal fun PlayheadLine(
+    viewModel: EditorViewModel,
+    pxPerMs: Float,
+    height: Dp,
+    followPlayhead: Boolean = false,
+    hScroll: ScrollState? = null,
+    viewportWidthPx: Int = 0,
+) {
+    val density = LocalDensity.current
+    val playheadMs by viewModel.playheadMs.collectAsState()
+
+    LaunchedEffect(playheadMs) {
+        if (followPlayhead && hScroll != null && viewportWidthPx > 0 &&
+            viewModel.playbackState.value is PlaybackState.Playing
+        ) {
+            val x = playheadMs * pxPerMs
+            val viewStart = hScroll.value
+            val viewEnd = viewStart + viewportWidthPx
+            val margin = 60f * density.density
+            if (x < viewStart || x > viewEnd - margin) {
+                val target = (x - 40f * density.density).toLong().coerceAtLeast(0).toInt()
+                hScroll.animateScrollTo(target)
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .offset(x = (playheadMs * pxPerMs / density.density).dp)
+            .width(2.dp)
+            .height(height)
+            .background(Color(0xFFFF5252))
+    )
+}
+
+// ==========================================================================
+// Track header
+// ==========================================================================
+
+@Composable
+internal fun TrackHeader(
+    track: Track,
+    selected: Boolean,
+    height: Dp,
+    onToggleMute: () -> Unit,
+    onToggleSolo: () -> Unit,
+    onSelect: () -> Unit,
+    onRemove: () -> Unit,
+    onVolumeChange: (Float) -> Unit = {},
+    onLongPress: () -> Unit = {},
+) {
+    val color = Color(track.color)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(if (selected) color.copy(alpha = 0.25f) else Color(0xFF232323))
+            .border(0.5.dp, Color(0xFF3A3A3A))
+            .clickable { onSelect() }
+            // Long-press opens the track settings sheet (rename, pan, ...)
+            .pointerInput(Unit) {
+                detectTapGestures(onLongPress = { onLongPress() })
+            }
+            .padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            track.name,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HeaderButton(
+                text = "M",
+                active = track.isMuted,
+                color = Color(0xFFE53935),
+                onClick = onToggleMute
+            )
+            HeaderButton(
+                text = "S",
+                active = track.isSolo,
+                color = Color(0xFFFFB300),
+                onClick = onToggleSolo
+            )
+            Text(
+                "${track.clips.size} clips",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF9E9E9E),
+                maxLines = 1
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Track volume (0..200%): the mixer applies it in real time
+            MiniVolumeSlider(
+                value = (track.volume / 2f).coerceIn(0f, 1f),
+                onValueChange = { onVolumeChange((it * 2f).coerceIn(0f, 2f)) },
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                Icons.Filled.Delete,
+                contentDescription = "Remove track",
+                tint = Color(0xFF9E9E9E),
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable { onRemove() }
+            )
+        }
+    }
+}
+
+/**
+ * Compact horizontal slider with a 0..1 normalized value, used in the narrow
+ * track headers for the track volume (Material3 [Slider] would not fit in
+ * the 76 dp lane height).
+ */
+@Composable
+internal fun MiniVolumeSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var widthPx by remember { mutableStateOf(1f) }
+    Box(
+        modifier = modifier
+            .height(22.dp)
+            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+            // Distinct keys: with the same key the second pointerInput would
+            // replace the first and taps would stop working
+            .pointerInput("tap") {
+                detectTapGestures { offset ->
+                    onValueChange((offset.x / widthPx).coerceIn(0f, 1f))
+                }
+            }
+            .pointerInput("drag") {
+                detectDragGestures { change, _ ->
+                    change.consume()
+                    onValueChange((change.position.x / widthPx).coerceIn(0f, 1f))
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val cy = size.height / 2f
+            val x = value.coerceIn(0f, 1f) * w
+            drawLine(
+                color = Color(0xFF555555),
+                start = Offset(0f, cy),
+                end = Offset(w, cy),
+                strokeWidth = 4f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = Color.White,
+                start = Offset(0f, cy),
+                end = Offset(x, cy),
+                strokeWidth = 4f,
+                cap = StrokeCap.Round
+            )
+            drawCircle(Color.White, radius = 6f, center = Offset(x, cy))
+        }
+    }
+}
+
+@Composable
+internal fun HeaderButton(
+    text: String,
+    active: Boolean,
+    color: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .background(if (active) color else Color(0xFF3A3A3A), CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall
+        )
+    }
+}
+
+// ==========================================================================
+// Track lane (clips)
+// ==========================================================================
+
+@Composable
+internal fun TrackLane(
+    track: Track,
+    laneIndex: Int,
+    laneHeightPx: Float,
+    viewModel: EditorViewModel,
+    dpPerMs: Float,
+    pxPerMs: Float,
+    height: Dp,
+    snapEnabled: Boolean,
+    gridSizeMs: Long,
+    selectedClipIds: Set<String>,
+    dropPointMs: Long?,
+    onImportAt: (Int, Long) -> Unit,
+    onClipTap: (String) -> Unit,
+    onClipSelect: (String) -> Unit,
+    onClipDragStart: (TrackClip) -> Unit,
+    onClipDragUpdate: (Float, Float) -> Unit,
+    onClipDragEnd: () -> Unit,
+    onClipDragCancel: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(if (track.id % 2 == 0) Color(0xFF1D1D1D) else Color(0xFF212121))
+            .border(0.5.dp, Color(0xFF2E2E2E))
+    ) {
+        track.clips.forEach { clip ->
+            ClipBlock(
+                clip = clip,
+                track = track,
+                viewModel = viewModel,
+                dpPerMs = dpPerMs,
+                pxPerMs = pxPerMs,
+                height = height,
+                snapEnabled = snapEnabled,
+                gridSizeMs = gridSizeMs,
+                selected = selectedClipIds.contains(clip.id),
+                onClipTap = onClipTap,
+                onClipSelect = onClipSelect,
+                onClipDragStart = onClipDragStart,
+                onClipDragUpdate = onClipDragUpdate,
+                onClipDragEnd = onClipDragEnd,
+                onClipDragCancel = onClipDragCancel,
+            )
+        }
+
+        // Drop-point marker: where the next import via the top "+" will land
+        if (dropPointMs != null) {
+            Box(
+                modifier = Modifier
+                    .offset(x = (dropPointMs * dpPerMs).dp)
+                    .width(2.dp)
+                    .height(height)
+                    .background(Color(0xFFFFB300))
+            )
+        }
+
+        // "+" affordance for this lane, on the left edge: imports a new clip
+        // at the start of the timeline (offset 0), pushing any existing
+        // clips to the right (insert behavior).
+        Box(
+            modifier = Modifier
+                .offset(x = 4.dp)
+                .align(Alignment.CenterStart)
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f))
+                .clickable { onImportAt(track.id, 0L) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = "Import audio here",
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+// ==========================================================================
+// Clip block with waveform, move and edge-trim gestures
+// ==========================================================================
+
+@Composable
+internal fun ClipBlock(
+    clip: TrackClip,
+    track: Track,
+    viewModel: EditorViewModel,
+    dpPerMs: Float,
+    pxPerMs: Float,
+    height: Dp,
+    snapEnabled: Boolean,
+    gridSizeMs: Long,
+    selected: Boolean,
+    onClipTap: (String) -> Unit,
+    onClipSelect: (String) -> Unit,
+    onClipDragStart: (TrackClip) -> Unit,
+    onClipDragUpdate: (Float, Float) -> Unit,
+    onClipDragEnd: () -> Unit,
+    onClipDragCancel: () -> Unit,
+) {
+    val trackColor = Color(track.color)
+    // Waveform drawing can be disabled in Settings (perf on big projects)
+    val showWaveforms by viewModel.showWaveforms.collectAsState()
+    val peaks by remember(clip.uri, showWaveforms) {
+        mutableStateOf(if (showWaveforms) viewModel.getPeaksForClip(clip) else null)
+    }
+
+    // Live local state while dragging (committed to the ViewModel on drag end)
+    var offsetMs by remember(clip.id, clip.offsetMs) { mutableStateOf(clip.offsetMs) }
+    var startTrimMs by remember(clip.id, clip.startTrimMs) { mutableStateOf(clip.startTrimMs) }
+    var endTrimMs by remember(clip.id, clip.endTrimMs) {
+        mutableStateOf(if (clip.endTrimMs > clip.startTrimMs) clip.endTrimMs else clip.durationMs)
+    }
+
+    val visibleDurMs = ((endTrimMs - startTrimMs) / clip.speed.coerceAtLeast(0.05f)).toLong()
+    val widthDp = (visibleDurMs * dpPerMs).dp
+
+    fun snap(t: Long): Long =
+        if (snapEnabled && gridSizeMs > 0) {
+            (t.toDouble() / gridSizeMs).roundToInt() * gridSizeMs
+        } else {
+            t
+        }
+
+    Box(
+        modifier = Modifier
+            .offset(x = (offsetMs * dpPerMs).dp)
+            .width(widthDp.coerceAtLeast(6.dp))
+            .height(height - 8.dp)
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(trackColor.copy(alpha = if (selected) 0.95f else 0.7f))
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) Color.White else trackColor,
+                shape = RoundedCornerShape(6.dp)
+            )
+            // Tap toggles the clip in the selection. The long-press is
+            // reserved for moving the clip (gesture below): selecting here
+            // also keeps a plain long-press from firing a tap.
+            .pointerInput(clip.id, pxPerMs) {
+                detectTapGestures(
+                    onTap = { onClipTap(clip.id) },
+                    onLongPress = { onClipSelect(clip.id) }
+                )
+            }
+            // Long-press and drag: the clip follows the finger in time AND
+            // across layers (ghost preview, committed on release). A plain
+            // drag without long-press is left to the timeline scroll.
+            .pointerInput(clip.id, pxPerMs) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        onClipSelect(clip.id)
+                        onClipDragStart(clip)
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onClipDragUpdate(dragAmount.x / pxPerMs, dragAmount.y)
+                    },
+                    onDragEnd = { onClipDragEnd() },
+                    onDragCancel = { onClipDragCancel() }
+                )
+            }
+    ) {
+        // Waveform
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (showWaveforms) {
+                if (peaks != null && visibleDurMs > 0) {
+                    val p = peaks!!
+                    val startIdx = (startTrimMs * AudioPcmCache.PEAKS_PER_SECOND / 1000).toInt()
+                    val endIdx = (endTrimMs * AudioPcmCache.PEAKS_PER_SECOND / 1000).toInt()
+                    val span = (endIdx - startIdx).coerceAtLeast(1)
+                    val step = w / span
+                    var x = 0f
+                    var i = 0
+                    while (x < w && i < span) {
+                        val v = p[(startIdx + i).coerceIn(0, p.size - 1)]
+                        val half = (v * h * 0.92f) / 2f
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.75f),
+                            start = Offset(x, h / 2 - half),
+                            end = Offset(x, h / 2 + half),
+                            strokeWidth = step.coerceAtLeast(2f)
+                        )
+                        x += step
+                        i++
+                    }
+                } else {
+                    // Placeholder bars until the source is decoded
+                    var x = 4f
+                    while (x < w) {
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.25f),
+                            start = Offset(x, h / 2 - 6f),
+                            end = Offset(x, h / 2 + 6f),
+                            strokeWidth = 4f
+                        )
+                        x += 16f
+                    }
+                }
+            }
+        }
+
+        // Info overlay
+        Column(modifier = Modifier.padding(start = 4.dp, top = 2.dp)) {
+            Text(
+                clip.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width((widthDp - 8.dp).coerceAtLeast(2.dp))
+            )
+            val badges = buildList {
+                if (abs(clip.volume - 1f) > 0.01f) add("V${(clip.volume * 100).roundToInt()}%")
+                if (clip.pitch != 0f) add("P${clip.pitch.roundToInt()}st")
+                if (abs(clip.speed - 1f) > 0.01f) add("${clip.speed}x")
+                if (clip.fadeInMs > 0) add("IN")
+                if (clip.fadeOutMs > 0) add("OUT")
+            }
+            if (badges.isNotEmpty()) {
+                Text(
+                    badges.joinToString(" "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.9f),
+                    maxLines = 1
+                )
+            }
+        }
+
+        // Edge trim handles (visible when selected)
+        if (selected) {
+            TrimHandle(
+                modifier = Modifier.align(Alignment.CenterStart),
+                pxPerMs = pxPerMs,
+                onDrag = { dxMs ->
+                    val speed = clip.speed.coerceAtLeast(0.05f)
+                    var dt = dxMs
+                    // Left edge limits: cannot extend past the source start
+                    // (startTrim >= 0) nor before the timeline origin.
+                    val maxLeft = -(startTrimMs / speed)
+                    val maxRight = (endTrimMs - TrackClip.MIN_VISIBLE_MS - startTrimMs) / speed
+                    dt = dt.coerceIn(maxLeft, maxRight)
+                    dt = ((offsetMs + dt).coerceAtLeast(0f)) - offsetMs
+                    offsetMs += dt.toLong()
+                    startTrimMs += (dt * speed).toLong()
+                },
+                onDragEnd = {
+                    viewModel.trimClipStartEdge(
+                        track.id, clip.id, snap(offsetMs).coerceAtLeast(0), startTrimMs
+                    )
+                }
+            )
+            TrimHandle(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                pxPerMs = pxPerMs,
+                onDrag = { dxMs ->
+                    val speed = clip.speed.coerceAtLeast(0.05f)
+                    var dt = dxMs
+                    // Right edge limits: cannot extend past the source end.
+                    val maxLeft = -((endTrimMs - TrackClip.MIN_VISIBLE_MS - startTrimMs) / speed)
+                    val maxRight = (clip.durationMs - endTrimMs) / speed
+                    dt = dt.coerceIn(maxLeft, maxRight)
+                    endTrimMs += (dt * speed).toLong()
+                },
+                onDragEnd = {
+                    viewModel.trimClipEndEdge(track.id, clip.id, endTrimMs)
+                }
+            )
+        }
+    }
+}
+
+/** Vertical handle on a clip edge for trimming with the finger. */
+@Composable
+internal fun TrimHandle(
+    modifier: Modifier,
+    pxPerMs: Float,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .width(22.dp)
+            .height(60.dp)
+            .background(Color.White.copy(alpha = 0.9f), RoundedCornerShape(4.dp))
+            .pointerInput(Unit) {
+                var lastX = 0f
+                detectDragGestures(
+                    onDragStart = { lastX = it.x },
+                    onDragEnd = { onDragEnd() }
+                ) { change, _ ->
+                    change.consume()
+                    val dxMs = (change.position.x - lastX) / pxPerMs
+                    lastX = change.position.x
+                    onDrag(dxMs)
+                }
+            }
+    )
+}
+
+// ==========================================================================
+// Project settings dialog (rename + video output config)
+// ==========================================================================
+
+/**
+ * Project-level settings: name, and — for projects with video clips — the
+ * export output resolution and frame rate (used by the MP4 renderer).
+ * Changes are committed with "Apply" so the undo history gets one snapshot.
+ */
+@Composable
+private fun ProjectSettingsDialog(
+    project: Project,
+    onDismiss: () -> Unit,
+    onApply: (name: String, resolution: VideoResolution?, frameRate: Int, tempo: Float, quality: Float) -> Unit,
+) {
+    var name by remember(project.id) { mutableStateOf(project.name) }
+    var resolution by remember(project.id) { mutableStateOf(project.resolution) }
+    var frameRate by remember(project.id) { mutableStateOf(project.frameRate) }
+    var tempo by remember(project.id) { mutableStateOf(project.tempo) }
+    var quality by remember(project.id) { mutableStateOf(project.exportQualityScale) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Project settings") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Project name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "${project.tracks.size + project.videoTracks.size} tracks • " +
+                        "${project.totalClips} clips • ${formatTimeMs(project.totalDurationMs)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (project.hasVideoClips) {
+                    Text(
+                        "Video output (MP4 export)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    val resolutions = listOf(null to "Source resolution") +
+                        VideoResolution.ALL.map { it to "${it.height}p (${it.width}×${it.height})" }
+                    resolutions.forEach { (res, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { resolution = res }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = resolution == res,
+                                onClick = { resolution = res }
+                            )
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    Text(
+                        "Frame rate",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    listOf(24, 25, 30, 50, 60).forEach { fps ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { frameRate = fps }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = frameRate == fps,
+                                onClick = { frameRate = fps }
+                            )
+                            Text("$fps fps", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+
+                // Tempo (drives the metronome)
+                Text(
+                    "Tempo",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                SettingSlider(
+                    label = "BPM",
+                    valueText = "${tempo.roundToInt()}",
+                    value = tempo,
+                    range = 40f..240f,
+                    onCommit = { tempo = it }
+                )
+
+                // Export quality (bitrate scale for MP4/M4A)
+                Text(
+                    "Export quality",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Project.QUALITY_PRESETS.forEach { (scale, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { quality = scale }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = kotlin.math.abs(quality - scale) < 0.001f,
+                            onClick = { quality = scale }
+                        )
+                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            // One apply call = one publish = one undo step
+            Button(onClick = {
+                onApply(name, resolution, frameRate, tempo, quality)
+                onDismiss()
+            }) { Text("Apply") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+// ==========================================================================
+// Track settings bottom sheet (long-press on a track header)
+// ==========================================================================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrackSettingsSheet(
+    trackId: Int,
+    viewModel: EditorViewModel,
+    onDismiss: () -> Unit,
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val track = (uiState as? EditorUiState.Loaded)?.project?.findTrack(trackId)
+        ?: run { onDismiss(); return }
+    var name by remember(track.id) { mutableStateOf(track.name) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text("Track settings", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            SettingSlider(
+                label = "Volume",
+                valueText = "${(track.volume * 100).roundToInt()}%",
+                value = track.volume,
+                range = 0f..2f,
+                onCommit = { viewModel.setTrackVolume(track.id, it) }
+            )
+            SettingSlider(
+                label = "Pan",
+                valueText = when {
+                    track.pan < -0.5f -> "L ${track.pan}"
+                    track.pan > 0.5f -> "R ${track.pan}"
+                    else -> "C ${track.pan}"
+                },
+                value = track.pan,
+                range = -1f..1f,
+                steps = 20,
+                onCommit = { viewModel.setTrackPan(track.id, it) }
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = track.isMuted,
+                        onCheckedChange = { viewModel.toggleTrackMute(track.id) }
+                    )
+                    Text("Mute", style = MaterialTheme.typography.labelLarge)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = track.isSolo,
+                        onCheckedChange = { viewModel.toggleTrackSolo(track.id) }
+                    )
+                    Text("Solo", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(onClick = {
+                    viewModel.renameTrack(track.id, name)
+                    onDismiss()
+                }) { Text("Apply") }
+                OutlinedButton(
+                    onClick = {
+                        viewModel.removeTrack(track.id)
+                        onDismiss()
+                    }
+                ) {
+                    Text("Delete track", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+// ==========================================================================
+// Clip settings bottom sheet
+// ==========================================================================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClipSettingsSheet(
+    viewModel: EditorViewModel,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val selectedClipIds by viewModel.selectedClipIds.collectAsState()
+    val uiState by viewModel.uiState.collectAsState()
+    val clip = (uiState as? EditorUiState.Loaded)?.project
+        ?.allClips?.firstOrNull { selectedClipIds.contains(it.id) }
+        ?: run { onDismiss(); return }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp)
+        ) {
+            Text(
+                clip.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "${formatTimeMs(clip.timelineDurationMs)} • ${selectedClipIds.size} selected",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+
+            SettingSlider(
+                label = "Volume",
+                valueText = "${(clip.volume * 100).roundToInt()}%",
+                value = clip.volume,
+                range = 0f..TrackClip.MAX_VOLUME,
+                onCommit = { viewModel.setSelectedClipsVolume(it) }
+            )
+            SettingSlider(
+                label = "Pitch",
+                valueText = if (clip.pitch == 0f) "0 st" else "${clip.pitch.roundToInt()} st",
+                value = clip.pitch,
+                range = TrackClip.MIN_PITCH..TrackClip.MAX_PITCH,
+                steps = 23,
+                onCommit = { viewModel.setSelectedClipsPitch(it) }
+            )
+            SettingSlider(
+                label = "Speed",
+                valueText = String.format(Locale.US, "%.2fx", clip.speed),
+                value = clip.speed,
+                range = TrackClip.MIN_SPEED..TrackClip.MAX_SPEED,
+                onCommit = { viewModel.setSelectedClipsSpeed(it) }
+            )
+            SettingSlider(
+                label = "Fade in",
+                valueText = String.format(Locale.US, "%.1fs", clip.fadeInMs / 1000f),
+                value = clip.fadeInMs.toFloat(),
+                range = 0f..5000f,
+                onCommit = { viewModel.setSelectedClipsFadeIn(it.toLong()) }
+            )
+            SettingSlider(
+                label = "Fade out",
+                valueText = String.format(Locale.US, "%.1fs", clip.fadeOutMs / 1000f),
+                value = clip.fadeOutMs.toFloat(),
+                range = 0f..5000f,
+                onCommit = { viewModel.setSelectedClipsFadeOut(it.toLong()) }
+            )
+
+            // One-tap effect presets, applied to every selected clip
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Presets",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ClipPreset.AUDIO.forEach { preset ->
+                    AssistChip(
+                        text = preset.label,
+                        onClick = { viewModel.applyAudioPresetToSelected(preset) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = { viewModel.splitSelectedAtPlayhead() }) {
+                    Text("Split")
+                }
+                OutlinedButton(onClick = { viewModel.duplicateSelectedClips() }) {
+                    Text("Duplicate")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = { viewModel.resetSelectedClips() }) {
+                    Text("Reset")
+                }
+                OutlinedButton(onClick = onDelete) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int = 0,
+    onCommit: (Float) -> Unit,
+) {
+    var local by remember(value, label) {
+        mutableFloatStateOf(value.coerceIn(range.start, range.endInclusive))
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(valueText, style = MaterialTheme.typography.labelLarge)
+        }
+        Slider(
+            value = local,
+            onValueChange = { local = it },
+            onValueChangeFinished = { onCommit(local) },
+            valueRange = range,
+            steps = steps
+        )
+    }
+}
+
+// ==========================================================================
+// Helpers
+// ==========================================================================
+
+/** Formats milliseconds as h:mm:ss.d, m:ss.d, or s.d. */
+fun formatTimeMs(ms: Long): String {
+    val totalSec = ms / 1000.0
+    val min = (totalSec / 60).toLong()
+    val sec = totalSec - min * 60
+    return when {
+        min >= 60 -> {
+            val h = min / 60
+            String.format(Locale.US, "%d:%02d:%04.1f", h, min % 60, sec)
+        }
+        min >= 1 -> String.format(Locale.US, "%d:%04.1f", min, sec)
+        else -> String.format(Locale.US, "%.1fs", totalSec)
+    }
+}
+
