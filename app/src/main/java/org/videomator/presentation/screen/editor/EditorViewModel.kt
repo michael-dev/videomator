@@ -181,6 +181,11 @@ class EditorViewModel(
     private var currentProject: Project? = null
     private var prepareJob: Job? = null
 
+    // A-B loop range. Declared before the init block: the position collector
+    // below reads it synchronously on the first emission (Main.immediate).
+    private val _loopRange = MutableStateFlow<Pair<Long, Long>?>(null)
+    val loopRange: StateFlow<Pair<Long, Long>?> = _loopRange.asStateFlow()
+
     init {
         viewModelScope.launch {
             loadInitialProject()
@@ -494,9 +499,6 @@ class EditorViewModel(
     // ====================================================================
     // A-B LOOP (playback loops between the two marks)
     // ====================================================================
-
-    private val _loopRange = MutableStateFlow<Pair<Long, Long>?>(null)
-    val loopRange: StateFlow<Pair<Long, Long>?> = _loopRange.asStateFlow()
 
     private val _scrollToMs = MutableStateFlow<Pair<Int, Long>?>(null)
     /** (request id, position ms): asks the timeline to scroll to a position. */
