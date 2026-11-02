@@ -1,0 +1,4 @@
+v0.6.1 — Fixes & polish:
+- Fix crash when opening any project in the editor (NPE in EditorViewModel init: loop range flow read before initialization)
+- New app icon across root README, store listing and launcher assets
+- F-Droid listing screenshots (en-US phone screenshots)
