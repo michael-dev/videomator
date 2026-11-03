@@ -1,8 +1,10 @@
 package org.videomator.presentation.screen.editor
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -19,6 +21,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,20 +41,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.VideoCall
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -165,6 +180,10 @@ fun EditorScreen(
     var trackSettingsId by remember { mutableStateOf<Int?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
+    /** URI of the last exported file, to offer an "Open" action. */
+    var exportedUri by remember { mutableStateOf<Uri?>(null) }
+    /** Video preview in fullscreen (over the whole editor). */
+    var previewFullscreen by remember { mutableStateOf(false) }
 
     // One-shot messages from the ViewModel (import done, ...)
     val vmMessage by viewModel.messages.collectAsState()
@@ -258,7 +277,10 @@ fun EditorScreen(
     LaunchedEffect(uiState) {
         when (val s = uiState) {
             is EditorUiState.Error -> errorMessage = s.message
-            is EditorUiState.ExportSuccess -> infoMessage = "Export completed"
+            is EditorUiState.ExportSuccess -> {
+                infoMessage = "Export completed"
+                exportedUri = runCatching { Uri.parse(s.filePath) }.getOrNull()
+            }
             else -> {}
         }
     }
@@ -276,12 +298,46 @@ fun EditorScreen(
 
     infoMessage?.let { msg ->
         AlertDialog(
-            onDismissRequest = { infoMessage = null },
+            onDismissRequest = { infoMessage = null; exportedUri = null },
             title = { Text("Done") },
             text = { Text(msg) },
             confirmButton = {
-                Button(onClick = { infoMessage = null }) { Text("OK") }
-            }
+                Button(onClick = { infoMessage = null; exportedUri = null }) { Text("OK") }
+            },
+            dismissButton = if (exportedUri != null) {
+                {
+                    Button(onClick = {
+                        val uri = exportedUri
+                        infoMessage = null
+                        exportedUri = null
+                        if (uri != null) {
+                            val name = runCatching {
+                                context.contentResolver.query(
+                                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                                )?.use { c ->
+                                    if (c.moveToFirst()) c.getString(0) else null
+                                }
+                            }.getOrNull()
+                            val ext = name?.substringAfterLast('.', "")?.lowercase()
+                                ?: uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase()
+                                ?: ""
+                            val mime = when (ext) {
+                                "wav" -> "audio/x-wav"
+                                "m4a" -> "audio/mp4"
+                                "mp4" -> "video/mp4"
+                                else -> "*/*"
+                            }
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, mime)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(intent, "Open with"))
+                            }
+                        }
+                    }) { Text("Open") }
+                }
+            } else null
         )
     }
 
@@ -521,8 +577,8 @@ fun EditorScreen(
                             }) {
                                 Icon(Icons.Filled.Check, contentDescription = "Save project")
                             }
-                            TextButton(onClick = { showExportDialog = true }) {
-                                Text("Export")
+                            IconButton(onClick = { showExportDialog = true }) {
+                                Icon(Icons.Filled.Upload, contentDescription = "Export")
                             }
                             IconButton(onClick = onSettingsClick) {
                                 Icon(Icons.Filled.Settings, contentDescription = "Settings")
@@ -550,6 +606,13 @@ fun EditorScreen(
                                     onClick = {
                                         showTopMenu = false
                                         showProjectSettings = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Split all at playhead") },
+                                    onClick = {
+                                        showTopMenu = false
+                                        viewModel.splitAllAtPlayhead()
                                     }
                                 )
                             }
@@ -612,7 +675,6 @@ fun EditorScreen(
                         onClearLoop = { viewModel.clearLoop() },
                         metronomeOn = metronomeOn,
                         onToggleMetronome = { viewModel.setMetronomeEnabled(!metronomeOn) },
-                        onSplitAll = { viewModel.splitAllAtPlayhead() },
                         // Nudge step: one grid step, capped at 1 s so a coarse
                         // grid (zoomed out) does not move clips by minutes
                         onNudgeBack = {
@@ -629,6 +691,15 @@ fun EditorScreen(
                         VideoPreview(
                             player = viewModel.videoPreviewPlayer,
                             previewState = previewState,
+                            pxPerMs = with(LocalDensity.current) {
+                                BASE_DP_PER_SEC * timelineState.zoomLevel / 1000f * density
+                            },
+                            onPreviewTap = { viewModel.togglePlayback() },
+                            onPreviewScrub = { viewModel.seekBy(it) },
+                            fullscreen = false,
+                            onToggleFullscreen = { previewFullscreen = true },
+                            onSeekBy = { viewModel.seekBy(it) },
+                            playheadMsFlow = viewModel.playheadMs,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                         VideoTimelineArea(
@@ -698,6 +769,33 @@ fun EditorScreen(
             }
 
             else -> {}
+        }
+
+        // Fullscreen video preview overlay (video projects only): covers the
+        // whole editor; the exit button in its control bar returns here.
+        val fullscreenProject = (uiState as? EditorUiState.Loaded)?.project
+        if (previewFullscreen && fullscreenProject?.videoTracks?.isNotEmpty() == true) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(60f)
+                    .background(Color.Black)
+            ) {
+                VideoPreview(
+                    player = viewModel.videoPreviewPlayer,
+                    previewState = previewState,
+                    pxPerMs = with(LocalDensity.current) {
+                        BASE_DP_PER_SEC * timelineState.zoomLevel / 1000f * density
+                    },
+                    onPreviewTap = { viewModel.togglePlayback() },
+                    onPreviewScrub = { viewModel.seekBy(it) },
+                    fullscreen = true,
+                    onToggleFullscreen = { previewFullscreen = false },
+                    onSeekBy = { viewModel.seekBy(it) },
+                    playheadMsFlow = viewModel.playheadMs,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         // Processing overlay — last child of the root Box, so it is always
@@ -779,7 +877,6 @@ internal fun TransportBar(
     onClearLoop: () -> Unit,
     metronomeOn: Boolean,
     onToggleMetronome: () -> Unit,
-    onSplitAll: () -> Unit,
     onNudgeBack: () -> Unit,
     onNudgeForward: () -> Unit,
     onZoomToSelection: () -> Unit,
@@ -789,13 +886,14 @@ internal fun TransportBar(
     val positionMs by playheadMsFlow.collectAsState()
     Surface(tonalElevation = 2.dp) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            // Row 1 — transport. Fixed layout, never scrollable: play/stop,
+            // time, history and zoom are always in the same place.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 FilledIconButton(
                     onClick = onPlayPause,
@@ -804,101 +902,67 @@ internal fun TransportBar(
                         containerColor = MaterialTheme.colorScheme.primary
                     )
                 ) {
-                    if (isPlaying) {
-                        Text("❚❚", style = MaterialTheme.typography.titleMedium)
-                    } else {
-                        Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription = "Play",
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
+                    Icon(
+                        if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
-                IconButton(onClick = onStop, modifier = Modifier.size(40.dp)) {
-                    Text("■", style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = onStop, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Stop, contentDescription = "Stop")
                 }
                 Text(
                     text = "${formatTimeMs(positionMs)} / ${formatTimeMs(durationMs)}",
                     style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 )
-                // A-B loop marks at the playhead
-                AssistChip(
-                    text = "A${loopRange?.let { " " + formatTimeMs(it.first) } ?: ""}"
-                , onClick = onToggleLoopStart)
-                AssistChip(
-                    text = "B${loopRange?.let { " " + formatTimeMs(it.second) } ?: ""}"
-                , onClick = onToggleLoopEnd)
-                if (loopRange != null) {
-                    AssistChip(text = "Loop ×", onClick = onClearLoop)
-                }
-                // Marker at the playhead (flags on the ruler)
-                IconButton(onClick = onAddMarker, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Flag, contentDescription = "Add marker at playhead")
-                }
-                // Metronome toggle
-                IconButton(onClick = onToggleMetronome, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Filled.MusicNote,
-                        contentDescription = "Metronome",
-                        tint = if (metronomeOn) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                IconButton(
-                    onClick = onUndo,
-                    enabled = canUndo,
-                    modifier = Modifier.size(40.dp)
-                ) {
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Filled.Undo, contentDescription = "Undo")
                 }
-                IconButton(
-                    onClick = onRedo,
-                    enabled = canRedo,
-                    modifier = Modifier.size(40.dp)
-                ) {
+                IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Filled.Redo, contentDescription = "Redo")
                 }
-                IconButton(onClick = onZoomOut, modifier = Modifier.size(40.dp)) { Text("–") }
-                IconButton(onClick = onZoomIn, modifier = Modifier.size(40.dp)) { Text("+") }
-                TextButton(onClick = onFit, modifier = Modifier.size(52.dp)) {
-                    Text("Fit", style = MaterialTheme.typography.labelMedium)
+                IconButton(onClick = onZoomOut, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
+                }
+                IconButton(onClick = onZoomIn, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
+                }
+                IconButton(onClick = onFit, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.FitScreen, contentDescription = "Fit whole project")
                 }
             }
+            // Row 2 — actions. The row itself is always present at a fixed
+            // height, so nothing jumps when the content switches between
+            // "selection actions" and "general actions".
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                    .height(44.dp)
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                // Contextual selection actions: shown when at least one clip
-                // (audio or video) is selected — single or multi selection.
                 if (selectionCount > 0) {
+                    // Contextual selection actions
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
                         Text(
                             "$selectionCount selected",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                    IconButton(onClick = onSelectAll, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onSelectAll, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Filled.SelectAll, contentDescription = "Select all clips")
                     }
-                    IconButton(onClick = onDuplicateSelected, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onDuplicateSelected, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Filled.ContentCopy, contentDescription = "Duplicate selected")
                     }
-                    // Trash: deletes the single selected clip or the whole
-                    // multi-selection (with confirmation dialog).
-                    IconButton(onClick = onDeleteSelected, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onDeleteSelected, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Filled.Delete,
                             contentDescription = "Delete selected clips",
@@ -906,42 +970,79 @@ internal fun TransportBar(
                         )
                     }
                     // Fine positioning of the selection by one grid step
-                    IconButton(onClick = onNudgeBack, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onNudgeBack, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Filled.ChevronLeft, contentDescription = "Nudge selection left")
                     }
-                    IconButton(onClick = onNudgeForward, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onNudgeForward, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Filled.ChevronRight, contentDescription = "Nudge selection right")
                     }
-                    AssistChip(text = "Zoom sel", onClick = onZoomToSelection)
-                }
-                // Mic: records from the microphone into a new clip at the playhead
-                IconButton(onClick = onRecord, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Mic, contentDescription = "Record audio")
-                }
-                AssistChip(
-                    text = if (snapEnabled) "Snap: on" else "Snap: off",
-                    onClick = onToggleSnap
-                )
-                // Gear: opens the functions sheet (volume, pitch, speed,
-                // fades) for the selected clips.
-                IconButton(
-                    onClick = onOpenClipSettings,
-                    enabled = canOpenClipSettings,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        Icons.Filled.Settings,
-                        contentDescription = "Clip functions (volume, pitch, speed, fades)",
-                    )
-                }
-                AssistChip(text = "Split", onClick = onSplit, enabled = canSplit)
-                AssistChip(text = "Split all", onClick = onSplitAll, enabled = durationMs > 0)
-                AssistChip(text = "Merge", onClick = onMerge, enabled = canMerge)
-                Spacer(Modifier.width(8.dp))
-                AssistChip(text = "+ Track", onClick = onAddTrack)
-                // Video projects: add an overlay (PiP) video track
-                if (onAddVideoTrack != null) {
-                    AssistChip(text = "+ Video", onClick = onAddVideoTrack)
+                    IconButton(
+                        onClick = onOpenClipSettings,
+                        enabled = canOpenClipSettings,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = "Clip functions (volume, pitch, speed, fades)",
+                        )
+                    }
+                    IconButton(onClick = onSplit, enabled = canSplit, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.ContentCut, contentDescription = "Split at playhead")
+                    }
+                    IconButton(onClick = onMerge, enabled = canMerge, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.CallMerge, contentDescription = "Merge selected clips")
+                    }
+                    IconButton(onClick = onZoomToSelection, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Crop, contentDescription = "Zoom to selection")
+                    }
+                } else {
+                    // General actions (no selection)
+                    IconButton(onClick = onRecord, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Mic, contentDescription = "Record audio")
+                    }
+                    IconButton(onClick = onAddMarker, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Flag, contentDescription = "Add marker at playhead")
+                    }
+                    IconButton(onClick = onToggleMetronome, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Filled.MusicNote,
+                            contentDescription = "Metronome",
+                            tint = if (metronomeOn) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                    // A-B loop marks at the playhead
+                    TextButton(onClick = onToggleLoopStart, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("A${loopRange?.let { " " + formatTimeMs(it.first) } ?: ""}")
+                    }
+                    TextButton(onClick = onToggleLoopEnd, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("B${loopRange?.let { " " + formatTimeMs(it.second) } ?: ""}")
+                    }
+                    if (loopRange != null) {
+                        IconButton(onClick = onClearLoop, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Clear, contentDescription = "Clear loop")
+                        }
+                    }
+                    TextButton(onClick = onToggleSnap, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text(if (snapEnabled) "Snap on" else "Snap off")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onAddTrack, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Icon(Icons.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("Track")
+                    }
+                    // Video projects: add an overlay (PiP) video track
+                    if (onAddVideoTrack != null) {
+                        TextButton(onClick = onAddVideoTrack, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Icon(Icons.Filled.VideoCall, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("Video")
+                        }
+                    }
                 }
             }
         }

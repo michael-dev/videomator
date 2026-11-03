@@ -1,0 +1,11 @@
+v0.6.2 — Playback & export fixes:
+- Fix crash when pressing play in a video project (recycled thumbnail bitmap shared with Compose painters)
+- Fix M4A/AAC export producing 0-byte files (missing temp dir + input buffer overflow in the AAC encoder; PCM byte order fixed to little-endian)
+- Smoother video preview: drift re-sync threshold raised (no more stutter on 60 fps clips), position poll 100 ms, video stops when the playhead enters a gap
+- Video preview is now interactive: tap to play/pause, drag to scrub the playhead; clearer "No video at the playhead" hint
+- "Open" action after export opens the file with an app chooser
+- Import/record/playback errors no longer crash the app (shown as messages)
+- Editor UI/UX redesign: fixed two-row toolbar with no horizontal scrolling — transport (play/stop/time/undo/redo/zoom) always in place, contextual selection actions on a stable second row, standard Material icons, "Split all" moved to the More menu
+- Video preview: fullscreen button bottom-right; in fullscreen a player-style control bar (back/forward 10 s, play/pause, time) with exit-fullscreen bottom-right; no more "No video at the playhead" overlay at playback end
+- Fix playback speed bug: a leftover mixer thread after play/pause could stack and run audio/playhead at N x speed, causing video stutter (drift correction seek storm) — mixer thread is now joined synchronously; video drift re-sync threshold raised to 500 ms with 100 ms position poll
+- Playhead seek is clamped to the project duration

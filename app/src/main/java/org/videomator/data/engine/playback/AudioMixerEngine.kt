@@ -264,9 +264,13 @@ class AudioMixerEngine(
     private fun stopStream() {
         playing.set(false)
         mixThread?.let { t ->
-            // The mix loop exits after the current write; join briefly.
+            // The mix loop exits after the current write (bounded by the
+            // buffer size, ~100 ms). Wait for it unconditionally: a leftover
+            // thread would keep writing to the same AudioTrack and make the
+            // next play() run at N x speed (audio and playhead race ahead,
+            // video drift-correction stutters).
             try {
-                t.join(300)
+                t.join()
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
             }

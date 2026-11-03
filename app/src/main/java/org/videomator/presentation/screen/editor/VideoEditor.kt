@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -32,6 +33,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material3.IconButton
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -92,12 +101,20 @@ import kotlin.math.roundToInt
 fun VideoPreview(
     player: VideoPreviewPlayer,
     previewState: VideoPreviewState,
+    pxPerMs: Float = 0.05f,
+    onPreviewTap: () -> Unit = {},
+    onPreviewScrub: (deltaMs: Long) -> Unit = {},
+    fullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+    onSeekBy: (deltaMs: Long) -> Unit = {},
+    playheadMsFlow: StateFlow<Long>? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val surfaceView = remember { SurfaceView(context) }
     val playerPositionMs by player.positionMs.collectAsState()
+    val playheadMs by (playheadMsFlow ?: player.positionMs).collectAsState()
     val playerVideoSize by player.videoSize.collectAsState()
 
     // Display (post-rotation) aspect of the clip under the playhead
@@ -118,9 +135,14 @@ fun VideoPreview(
     val effectiveSwaps = effectiveRotation == 90 || effectiveRotation == 270
 
     // Container: a box with the display aspect, fitted within the available
-    // width and a 45%-of-screen max height, centered on a black background.
+    // width and a 45%-of-screen max height (full screen when fullscreen),
+    // centered on a black background.
     val maxWDp = (configuration.screenWidthDp - 16).coerceAtLeast(100)
-    val maxHDp = configuration.screenHeightDp * 0.45f
+    val maxHDp = if (fullscreen) {
+        configuration.screenHeightDp.toFloat()
+    } else {
+        configuration.screenHeightDp * 0.45f
+    }
     var containerW = maxWDp.toFloat()
     var containerH = containerW / displayRatio
     if (containerH > maxHDp) {
@@ -138,8 +160,18 @@ fun VideoPreview(
 
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .background(Color.Black),
+            .then(if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+            .background(Color.Black)
+            .pointerInput(pxPerMs, onPreviewTap, onPreviewScrub) {
+                // Tap = play/pause (standard video-player affordance), so the
+                // preview always responds.
+                detectTapGestures(onTap = { onPreviewTap() })
+                // Horizontal drag = relative scrub of the playhead.
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    if (pxPerMs > 0f) onPreviewScrub((dragAmount.x / pxPerMs).toLong())
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -204,32 +236,88 @@ fun VideoPreview(
             }
         }
 
-        // Drift correction while playing: re-sync when the player runs ahead/behind.
-        // Tight threshold (250 ms) so the preview stays glued to the playhead
-        // without visible jumps; larger jumps (user scrub while playing) are
-        // corrected on the next position tick.
+        // Drift correction while playing: re-sync only when the player is
+        // really off. The position poll itself adds apparent drift (up to
+        // POSITION_POLL_MS), so a tight threshold would seek every few
+        // hundred ms and make playback stutter; 500 ms absorbs poll jitter
+        // and small clock differences while still correcting real desync.
         LaunchedEffect(playerPositionMs, previewState.isPlaying) {
             if (previewState.isPlaying && previewState.clipPath != null) {
                 val drift = abs(playerPositionMs - previewState.sourceMs)
-                if (drift > 250L) {
+                if (drift > 500L) {
                     player.seekTo(previewState.sourceMs)
                 }
             }
         }
 
-        // Overlay: gap indicator + play state
-        if (previewState.clipPath == null) {
-            Box(
+        // When the playhead leaves the clip (gap), stop the video player so
+        // it does not keep playing past the clip end under the gap overlay.
+        LaunchedEffect(previewState.clipPath, previewState.isPlaying) {
+            if (previewState.clipPath == null && previewState.isPlaying) {
+                player.setPlaying(false)
+            }
+        }
+
+        // Fullscreen toggle, bottom-right of the preview (in the editor) —
+        // in fullscreen the same button (FullscreenExit) sits at the right end
+        // of the control bar.
+        if (!fullscreen) {
+            IconButton(
+                onClick = onToggleFullscreen,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f)),
-                contentAlignment = Alignment.Center,
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .size(40.dp)
+                    .background(Color.Black.copy(alpha = 0.45f), CircleShape),
             ) {
-                Text(
-                    "No video at the playhead",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.7f),
+                Icon(
+                    Icons.Filled.Fullscreen,
+                    contentDescription = "Fullscreen preview",
+                    tint = Color.White,
                 )
+            }
+        }
+
+        // Fullscreen control bar (video-player style): seek back/forward,
+        // play/pause, time; exit-fullscreen button at the bottom-right.
+        if (fullscreen) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(onClick = { onSeekBy(-10_000L) }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.Replay10, contentDescription = "Back 10 seconds", tint = Color.White)
+                }
+                IconButton(onClick = onPreviewTap, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        if (previewState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (previewState.isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                IconButton(onClick = { onSeekBy(10_000L) }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White)
+                }
+                Text(
+                    text = formatTimeMs(playheadMs),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Filled.FullscreenExit,
+                        contentDescription = "Exit fullscreen, back to timeline",
+                        tint = Color.White,
+                    )
+                }
             }
         }
     }

@@ -33,7 +33,7 @@ class VideoPreviewPlayer(
 ) {
     companion object {
         private const val TAG = "VideoPreviewPlayer"
-        private const val POSITION_POLL_MS = 200L
+        private const val POSITION_POLL_MS = 100L
     }
 
     private var mediaPlayer: MediaPlayer? = null

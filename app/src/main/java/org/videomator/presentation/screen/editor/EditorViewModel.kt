@@ -336,7 +336,10 @@ class EditorViewModel(
                 java.io.FileOutputStream(file).use { os ->
                     bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, os)
                 }
-                bmp.recycle()
+                // Do NOT recycle: the bitmap is owned by the shared
+                // VideoThumbnailCache LruCache and may still be referenced by
+                // BitmapPainters in the UI — recycling it crashes Compose with
+                // "Canvas: trying to use a recycled bitmap".
                 if (currentProject?.id == project.id) {
                     currentProject = currentProject?.copy(thumbnailPath = file.absolutePath)
                 }
@@ -696,7 +699,17 @@ class EditorViewModel(
      * track, then the first track.
      */
     fun importAudio(uri: Uri, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
-        viewModelScope.launch { importAudioInternal(uri, context, trackId, offsetMs) }
+        viewModelScope.launch {
+            try {
+                importAudioInternal(uri, context, trackId, offsetMs)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Audio import failed", e)
+                _processingState.value = ProcessingState.Idle
+                _messages.value = "Import failed: ${e.message}"
+            }
+        }
     }
 
     /** Suspend core of [importAudio]; also reused by multi-file imports. */
@@ -790,14 +803,22 @@ class EditorViewModel(
     fun importMediaList(uris: List<Uri>, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            for ((index, uri) in uris.withIndex()) {
-                val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
-                val placeAt = if (index == 0) offsetMs else null
-                if (mime.startsWith("video/")) {
-                    importVideoInternal(uri, context, trackId, placeAt)
-                } else {
-                    importAudioInternal(uri, context, trackId, placeAt)
+            try {
+                for ((index, uri) in uris.withIndex()) {
+                    val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+                    val placeAt = if (index == 0) offsetMs else null
+                    if (mime.startsWith("video/")) {
+                        importVideoInternal(uri, context, trackId, placeAt)
+                    } else {
+                        importAudioInternal(uri, context, trackId, placeAt)
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Multi-import failed", e)
+                _processingState.value = ProcessingState.Idle
+                _messages.value = "Import failed: ${e.message}"
             }
         }
     }
@@ -1249,7 +1270,15 @@ class EditorViewModel(
             return
         }
         viewModelScope.launch {
-            addRecordingAsClip(file)
+            try {
+                addRecordingAsClip(file)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Add recording failed", e)
+                _processingState.value = ProcessingState.Idle
+                _messages.value = "Could not add recording: ${e.message}"
+            }
         }
     }
 
@@ -1301,9 +1330,17 @@ class EditorViewModel(
     // TIMELINE
     // ====================================================================
 
-    /** Seeks to a timeline position. */
+    /** Seeks to a timeline position (clamped to the project duration). */
     fun seekTo(positionMs: Long) {
-        mixer.seekTo(positionMs.coerceAtLeast(0))
+        val maxMs = currentProject?.totalDurationMs ?: Long.MAX_VALUE
+        mixer.seekTo(positionMs.coerceIn(0L, maxMs))
+    }
+
+    /** Moves the playhead by [deltaMs] (relative scrub, e.g. drag on the preview). */
+    fun seekBy(deltaMs: Long) {
+        if (deltaMs == 0L) return
+        val maxMs = currentProject?.totalDurationMs ?: Long.MAX_VALUE
+        mixer.seekTo((mixer.positionMs.value + deltaMs).coerceIn(0L, maxMs))
     }
 
     // ====================================================================
@@ -1366,21 +1403,31 @@ class EditorViewModel(
             mixer.stop(0)
         }
         viewModelScope.launch {
-            val missing = project.allClips.filter { pcmCache.getPlayable(it) == null } +
-                project.allVideoClips.map { it.asAudioClip() }
-                    .filter { pcmCache.getPlayable(it) == null }
-            if (missing.isNotEmpty()) {
-                _processingState.value = ProcessingState.Processing(0f, "Preparing playback...")
-                pcmCache.prepareProject(missing)
+            try {
+                val missing = project.allClips.filter { pcmCache.getPlayable(it) == null } +
+                    project.allVideoClips.map { it.asAudioClip() }
+                        .filter { pcmCache.getPlayable(it) == null }
+                if (missing.isNotEmpty()) {
+                    _processingState.value = ProcessingState.Processing(0f, "Preparing playback...")
+                    pcmCache.prepareProject(missing)
+                    _processingState.value = ProcessingState.Idle
+                }
+                var startMs = mixer.positionMs.value
+                val loop = _loopRange.value
+                if (loop != null && (startMs < loop.first || startMs >= loop.second)) {
+                    startMs = loop.first
+                }
+                mixer.play(startMs)
+                updatePreviewState(mixer.positionMs.value)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A missing/corrupt clip must not crash the app (an uncaught
+                // exception in viewModelScope would)
+                Log.e(TAG, "Playback failed", e)
                 _processingState.value = ProcessingState.Idle
+                _messages.value = "Playback failed: ${e.message}"
             }
-            var startMs = mixer.positionMs.value
-            val loop = _loopRange.value
-            if (loop != null && (startMs < loop.first || startMs >= loop.second)) {
-                startMs = loop.first
-            }
-            mixer.play(startMs)
-            updatePreviewState(mixer.positionMs.value)
         }
     }
 
@@ -1552,7 +1599,17 @@ class EditorViewModel(
      * track and upgrades the project to video.
      */
     fun importVideo(uri: Uri, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
-        viewModelScope.launch { importVideoInternal(uri, context, trackId, offsetMs) }
+        viewModelScope.launch {
+            try {
+                importVideoInternal(uri, context, trackId, offsetMs)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Video import failed", e)
+                _processingState.value = ProcessingState.Idle
+                _messages.value = "Import failed: ${e.message}"
+            }
+        }
     }
 
     /** Suspend core of [importVideo]; also reused by multi-file imports. */
@@ -2068,10 +2125,14 @@ class EditorViewModel(
         val key = "${clip.id}|$sourceTimeMs|$width"
         if (thumbnailBitmaps.containsKey(key)) return
         thumbnailJob = viewModelScope.launch {
-            val bmp = thumbnailCache.getThumbnail(clip, sourceTimeMs, width)
-            if (bmp != null) {
-                thumbnailBitmaps[key] = bmp
-                _thumbnailVersion.value++
+            try {
+                val bmp = thumbnailCache.getThumbnail(clip, sourceTimeMs, width)
+                if (bmp != null) {
+                    thumbnailBitmaps[key] = bmp
+                    _thumbnailVersion.value++
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Thumbnail load failed", e)
             }
         }
     }

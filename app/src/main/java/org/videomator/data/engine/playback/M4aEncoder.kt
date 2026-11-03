@@ -53,8 +53,13 @@ object M4aEncoder {
                     if (inIdx >= 0) {
                         val inBuf = codec.getInputBuffer(inIdx)!!
                         inBuf.clear()
+                        // PCM 16-bit input buffers are little-endian
+                        inBuf.order(java.nio.ByteOrder.LITTLE_ENDIAN)
                         val remaining = pcm.size - inputOffset
-                        val count = minOf(frameSize, remaining)
+                        // Never write past the buffer capacity: some codecs
+                        // expose input buffers smaller than frameSize * 2
+                        // (BufferOverflowException otherwise).
+                        val count = minOf(frameSize, remaining, inBuf.remaining() / 2)
                         for (i in 0 until count) {
                             inBuf.putShort(pcm[inputOffset + i])
                         }
@@ -95,6 +100,9 @@ object M4aEncoder {
                     }
                 }
             }
+        if (!muxerStarted) {
+            throw IllegalStateException("AAC encoder never produced an output format")
+        }
         } finally {
             try {
                 codec.stop()
@@ -123,6 +131,10 @@ object M4aEncoder {
         os: java.io.OutputStream,
         bitRate: Int = DEFAULT_BIT_RATE,
     ) {
+        // createTempFile does not create the parent directory: without this
+        // the call fails with "No such file or directory" and the SAF output
+        // file is left at 0 bytes.
+        tempDir.mkdirs()
         val temp = File.createTempFile("export_", ".m4a", tempDir)
         try {
             encode(pcm, temp, bitRate)
