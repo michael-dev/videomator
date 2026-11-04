@@ -8,7 +8,6 @@
  * Use Cases:
  * - [ImportVideoUseCase]: Import video files into video tracks
  * - [ExportVideoUseCase]: Render video projects to MP4
- * - [GenerateThumbnailUseCase]: Extract and persist video thumbnails
  *
  * Clip-level editing (move, trim, split, duplicate, delete) is non-destructive
  * and handled directly on the immutable project model by the editor ViewModel,

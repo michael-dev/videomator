@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -108,6 +109,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -169,12 +171,12 @@ fun EditorScreen(
     val selectedVideoTrackId by viewModel.selectedVideoTrackId.collectAsState()
     val selectedVideoClipIds by viewModel.selectedVideoClipIds.collectAsState()
     val selectedVideoDropPoint by viewModel.selectedVideoDropPoint.collectAsState()
-    val previewState by viewModel.previewState.collectAsState()
 
     var showClipSettings by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showProjectSettings by remember { mutableStateOf(false) }
+    var showSaveAsDialog by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     var showRecordDialog by remember { mutableStateOf(false) }
     var trackSettingsId by remember { mutableStateOf<Int?>(null) }
@@ -475,6 +477,24 @@ fun EditorScreen(
     }
 
     // Project settings dialog (rename, video output resolution / frame rate)
+    // "Save as": fork the current project into a new project with a new name
+    if (showSaveAsDialog) {
+        val project = (uiState as? EditorUiState.Loaded)?.project
+        if (project != null) {
+            SaveAsDialog(
+                initialName = "${project.name} (copy)",
+                onDismiss = { showSaveAsDialog = false },
+                onSave = { name ->
+                    viewModel.saveProjectAs(name) { path ->
+                        infoMessage = if (path != null) "Saved as \"$name\"" else "Save failed"
+                    }
+                },
+            )
+        } else {
+            showSaveAsDialog = false
+        }
+    }
+
     if (showProjectSettings) {
         val project = (uiState as? EditorUiState.Loaded)?.project
         if (project != null) {
@@ -570,6 +590,12 @@ fun EditorScreen(
                             }
                         },
                         actions = {
+                            IconButton(onClick = { viewModel.undo() }, enabled = canUndo) {
+                                Icon(Icons.Filled.Undo, contentDescription = "Undo")
+                            }
+                            IconButton(onClick = { viewModel.redo() }, enabled = canRedo) {
+                                Icon(Icons.Filled.Redo, contentDescription = "Redo")
+                            }
                             IconButton(onClick = {
                                 viewModel.saveProject { path ->
                                     infoMessage = if (path != null) "Project saved" else "Save failed"
@@ -602,6 +628,13 @@ fun EditorScreen(
                                 onDismissRequest = { showTopMenu = false }
                             ) {
                                 DropdownMenuItem(
+                                    text = { Text("Save as...") },
+                                    onClick = {
+                                        showTopMenu = false
+                                        showSaveAsDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Project settings") },
                                     onClick = {
                                         showTopMenu = false
@@ -622,26 +655,52 @@ fun EditorScreen(
                         )
                     )
 
+                    // Transport controls sit directly above the preview —
+                    // the monitor bar, as in desktop NLEs. Project-level
+                    // actions (undo/redo, save, export, import, settings)
+                    // live in the top app bar; clip/track editing functions
+                    // live in the edit toolbar between preview and timeline.
                     TransportBar(
                         isPlaying = playbackState is PlaybackState.Playing,
                         playheadMsFlow = viewModel.playheadMs,
                         durationMs = project.totalDurationMs,
+                        onPlayPause = { viewModel.togglePlayback() },
+                        onStop = { viewModel.stopPlayback(0) },
+                    )
+
+                    if (project.videoTracks.isNotEmpty()) {
+                        // Video section: preview player, then the edit
+                        // toolbar, then the video/audio timeline
+                        VideoPreview(
+                            player = viewModel.videoPreviewPlayer,
+                            previewStateFlow = viewModel.previewState,
+                            pxPerMs = with(LocalDensity.current) {
+                                BASE_DP_PER_SEC * timelineState.zoomLevel / 1000f * density
+                            },
+                            onPreviewTap = { viewModel.togglePlayback() },
+                            onPreviewScrub = { viewModel.seekBy(it) },
+                            fullscreen = false,
+                            onToggleFullscreen = { previewFullscreen = true },
+                            onSeekBy = { viewModel.seekBy(it) },
+                            playheadMsFlow = viewModel.playheadMs,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    // Edit toolbar between the preview and the timeline lanes:
+                    // clip/track editing functions (split, merge, delete, ...)
+                    // plus timeline session tools (record, markers, loop,
+                    // metronome, snap) and view controls (zoom, fit). The strip
+                    // is fixed and horizontally scrollable: tools never move,
+                    // they only enable/disable with the current selection.
+                    EditToolbar(
                         snapEnabled = timelineState.snapToGrid,
                         canSplit = selectionCount > 0,
                         canMerge = selectedClipIds.size >= 2 || selectedVideoClipIds.size >= 2,
                         canOpenClipSettings = selectionCount > 0,
                         selectionCount = selectionCount,
-                        canUndo = canUndo,
-                        canRedo = canRedo,
-                        onPlayPause = { viewModel.togglePlayback() },
-                        onStop = { viewModel.stopPlayback(0) },
-                        onZoomIn = { viewModel.setZoom(timelineState.zoomLevel * 1.6f) },
-                        onZoomOut = { viewModel.setZoom(timelineState.zoomLevel / 1.6f) },
-                        onFit = {
-                            // Re-enable adaptive fit: the whole project re-enters the view
-                            viewModel.fitToContent(timelineViewportDp)
-                        },
-                        onToggleSnap = { viewModel.toggleSnap() },
+                        loopRange = loopRange,
+                        metronomeOn = metronomeOn,
                         onAddTrack = { viewModel.addTrack() },
                         onAddVideoTrack = if (project.videoTracks.isNotEmpty()) ({ viewModel.addVideoTrack() }) else null,
                         onSplit = {
@@ -665,16 +724,13 @@ fun EditorScreen(
                             if (selectedClipIds.isNotEmpty()) viewModel.duplicateSelectedClips()
                         },
                         onSelectAll = { viewModel.selectAllClips() },
-                        onUndo = { viewModel.undo() },
-                        onRedo = { viewModel.redo() },
                         onRecord = { requestRecord() },
                         onAddMarker = { viewModel.addMarkerAtPlayhead() },
-                        loopRange = loopRange,
                         onToggleLoopStart = { viewModel.toggleLoopStart() },
                         onToggleLoopEnd = { viewModel.toggleLoopEnd() },
                         onClearLoop = { viewModel.clearLoop() },
-                        metronomeOn = metronomeOn,
                         onToggleMetronome = { viewModel.setMetronomeEnabled(!metronomeOn) },
+                        onToggleSnap = { viewModel.toggleSnap() },
                         // Nudge step: one grid step, capped at 1 s so a coarse
                         // grid (zoomed out) does not move clips by minutes
                         onNudgeBack = {
@@ -683,25 +739,16 @@ fun EditorScreen(
                         onNudgeForward = {
                             viewModel.nudgeSelectedClips(timelineState.gridSizeMs.coerceIn(10L, 1000L))
                         },
+                        onZoomIn = { viewModel.setZoom(timelineState.zoomLevel * 1.6f) },
+                        onZoomOut = { viewModel.setZoom(timelineState.zoomLevel / 1.6f) },
+                        onFit = {
+                            // Re-enable adaptive fit: the whole project re-enters the view
+                            viewModel.fitToContent(timelineViewportDp)
+                        },
                         onZoomToSelection = { viewModel.zoomToSelection(timelineViewportDp) },
                     )
 
                     if (project.videoTracks.isNotEmpty()) {
-                        // Video section: preview player + video/audio timeline
-                        VideoPreview(
-                            player = viewModel.videoPreviewPlayer,
-                            previewState = previewState,
-                            pxPerMs = with(LocalDensity.current) {
-                                BASE_DP_PER_SEC * timelineState.zoomLevel / 1000f * density
-                            },
-                            onPreviewTap = { viewModel.togglePlayback() },
-                            onPreviewScrub = { viewModel.seekBy(it) },
-                            fullscreen = false,
-                            onToggleFullscreen = { previewFullscreen = true },
-                            onSeekBy = { viewModel.seekBy(it) },
-                            playheadMsFlow = viewModel.playheadMs,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
                         VideoTimelineArea(
                             project = project,
                             viewModel = viewModel,
@@ -783,7 +830,7 @@ fun EditorScreen(
             ) {
                 VideoPreview(
                     player = viewModel.videoPreviewPlayer,
-                    previewState = previewState,
+                    previewStateFlow = viewModel.previewState,
                     pxPerMs = with(LocalDensity.current) {
                         BASE_DP_PER_SEC * timelineState.zoomLevel / 1000f * density
                     },
@@ -803,7 +850,35 @@ fun EditorScreen(
         // operation is running). Long operations (export/merge) can be
         // cancelled: the render loops check the coroutine context.
         if (processingState.isProcessing) {
-            val message = (processingState as? ProcessingState.Processing)?.message ?: "Working..."
+            val processing = processingState as? ProcessingState.Processing
+            val message = processing?.message ?: "Working..."
+            val progress = processing?.progress?.coerceIn(0f, 1f) ?: 0f
+            // Wall clock of the current operation: the overlay is composed only
+            // while processing, so remembering the start time here captures the
+            // beginning of each run.
+            val startMs = remember { System.currentTimeMillis() }
+            var nowMs by remember { mutableStateOf(startMs) }
+            // ETA (total estimated duration), rounded UP to the whole minute and
+            // refreshed at most once per minute: a live estimate jitters (the
+            // video/audio/mux phases are not linear in time) and reads as
+            // confusing; updating it once a minute keeps it stable but honest.
+            var etaMin by remember { mutableStateOf<Long?>(null) }
+            var lastEtaUpdateMs by remember { mutableStateOf(0L) }
+            LaunchedEffect(progress) {
+                val now = System.currentTimeMillis()
+                if (progress >= 0.10f && now - lastEtaUpdateMs >= 60_000L) {
+                    val totalMs = ((now - startMs) / progress).toLong()
+                    etaMin = (totalMs + 59_999L) / 60_000L // ceil to whole minutes
+                    lastEtaUpdateMs = now
+                }
+            }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    nowMs = System.currentTimeMillis()
+                    kotlinx.coroutines.delay(200)
+                }
+            }
+            val elapsedMs = nowMs - startMs
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -817,12 +892,33 @@ fun EditorScreen(
                     tonalElevation = 6.dp
                 ) {
                     Column(
-                        modifier = Modifier.padding(24.dp),
+                        modifier = Modifier
+                            .padding(24.dp)
+                            .widthIn(min = 280.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(12.dp))
                         Text(message, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(
+                            progress = progress,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "${(progress * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        val eta = etaMin
+                        Text(
+                            if (eta != null) {
+                                "Trascorsi ${formatTimeMs(elapsedMs)} (stima ~$eta min)"
+                            } else {
+                                "Trascorsi ${formatTimeMs(elapsedMs)}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Spacer(Modifier.height(8.dp))
                         TextButton(onClick = { viewModel.cancelProcessing() }) {
                             Text("Cancel")
@@ -846,19 +942,62 @@ internal fun TransportBar(
     isPlaying: Boolean,
     playheadMsFlow: StateFlow<Long>,
     durationMs: Long,
+    onPlayPause: () -> Unit,
+    onStop: () -> Unit,
+) {
+    // Collected here (not in the parent) so the transport bar is the only
+    // part that recomposes on playhead ticks during playback
+    val positionMs by playheadMsFlow.collectAsState()
+    Surface(tonalElevation = 2.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            FilledIconButton(
+                onClick = onPlayPause,
+                modifier = Modifier.size(44.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary
+                )
+            ) {
+                Icon(
+                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            IconButton(onClick = onStop, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Stop, contentDescription = "Stop")
+            }
+            Text(
+                text = "${formatTimeMs(positionMs)} / ${formatTimeMs(durationMs)}",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Edit toolbar shown between the preview and the timeline lanes.
+ *
+ * Fixed, horizontally scrollable strip of tools grouped like in professional
+ * editors: selection/clip editing, timeline session tools, view controls and
+ * track creation. Tools never move — they only enable/disable according to
+ * the current selection, so the muscle memory stays stable.
+ */
+@Composable
+internal fun EditToolbar(
     snapEnabled: Boolean,
     canSplit: Boolean,
     canMerge: Boolean,
     canOpenClipSettings: Boolean,
     selectionCount: Int,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    onPlayPause: () -> Unit,
-    onStop: () -> Unit,
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
-    onFit: () -> Unit,
-    onToggleSnap: () -> Unit,
+    loopRange: Pair<Long, Long>?,
+    metronomeOn: Boolean,
     onAddTrack: () -> Unit,
     onAddVideoTrack: (() -> Unit)? = null,
     onSplit: () -> Unit,
@@ -867,182 +1006,203 @@ internal fun TransportBar(
     onDeleteSelected: () -> Unit,
     onDuplicateSelected: () -> Unit,
     onSelectAll: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
     onRecord: () -> Unit,
     onAddMarker: () -> Unit,
-    loopRange: Pair<Long, Long>?,
     onToggleLoopStart: () -> Unit,
     onToggleLoopEnd: () -> Unit,
     onClearLoop: () -> Unit,
-    metronomeOn: Boolean,
     onToggleMetronome: () -> Unit,
+    onToggleSnap: () -> Unit,
     onNudgeBack: () -> Unit,
     onNudgeForward: () -> Unit,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onFit: () -> Unit,
     onZoomToSelection: () -> Unit,
 ) {
-    // Collected here (not in the parent) so the transport bar is the only
-    // part that recomposes on playhead ticks during playback
-    val positionMs by playheadMsFlow.collectAsState()
+    val hasSelection = selectionCount > 0
     Surface(tonalElevation = 2.dp) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Row 1 — transport. Fixed layout, never scrollable: play/stop,
-            // time, history and zoom are always in the same place.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                FilledIconButton(
-                    onClick = onPlayPause,
-                    modifier = Modifier.size(44.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary
-                    )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            // --- Clip editing (selection) ---
+            if (hasSelection) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
                 ) {
-                    Icon(
-                        if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        modifier = Modifier.size(28.dp)
+                    Text(
+                        "$selectionCount selected",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
-                }
-                IconButton(onClick = onStop, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Stop")
-                }
-                Text(
-                    text = "${formatTimeMs(positionMs)} / ${formatTimeMs(durationMs)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Undo, contentDescription = "Undo")
-                }
-                IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Redo, contentDescription = "Redo")
-                }
-                IconButton(onClick = onZoomOut, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
-                }
-                IconButton(onClick = onZoomIn, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
-                }
-                IconButton(onClick = onFit, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.FitScreen, contentDescription = "Fit whole project")
                 }
             }
-            // Row 2 — actions. The row itself is always present at a fixed
-            // height, so nothing jumps when the content switches between
-            // "selection actions" and "general actions".
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            IconButton(onClick = onSelectAll, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.SelectAll, contentDescription = "Select all clips")
+            }
+            IconButton(onClick = onSplit, enabled = hasSelection && canSplit, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.ContentCut, contentDescription = "Split at playhead")
+            }
+            IconButton(onClick = onMerge, enabled = hasSelection && canMerge, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.CallMerge, contentDescription = "Merge selected clips")
+            }
+            IconButton(onClick = onDuplicateSelected, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.ContentCopy, contentDescription = "Duplicate selected")
+            }
+            IconButton(onClick = onDeleteSelected, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = "Delete selected clips",
+                    tint = MaterialTheme.colorScheme.error
+                )
+            }
+            // Fine positioning of the selection by one grid step
+            IconButton(onClick = onNudgeBack, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.ChevronLeft, contentDescription = "Nudge selection left")
+            }
+            IconButton(onClick = onNudgeForward, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.ChevronRight, contentDescription = "Nudge selection right")
+            }
+            IconButton(
+                onClick = onOpenClipSettings,
+                enabled = hasSelection && canOpenClipSettings,
+                modifier = Modifier.size(36.dp),
             ) {
-                if (selectionCount > 0) {
-                    // Contextual selection actions
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            "$selectionCount selected",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                Icon(
+                    Icons.Filled.Settings,
+                    contentDescription = "Clip functions (volume, pitch, speed, fades)",
+                )
+            }
+            IconButton(onClick = onZoomToSelection, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Crop, contentDescription = "Zoom to selection")
+            }
+
+            ToolbarDivider()
+
+            // --- Timeline session tools ---
+            IconButton(onClick = onRecord, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Mic, contentDescription = "Record audio")
+            }
+            IconButton(onClick = onAddMarker, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Flag, contentDescription = "Add marker at playhead")
+            }
+            IconButton(onClick = onToggleMetronome, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Filled.MusicNote,
+                    contentDescription = "Metronome",
+                    tint = if (metronomeOn) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
                     }
-                    IconButton(onClick = onSelectAll, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.SelectAll, contentDescription = "Select all clips")
-                    }
-                    IconButton(onClick = onDuplicateSelected, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = "Duplicate selected")
-                    }
-                    IconButton(onClick = onDeleteSelected, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Delete selected clips",
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    // Fine positioning of the selection by one grid step
-                    IconButton(onClick = onNudgeBack, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.ChevronLeft, contentDescription = "Nudge selection left")
-                    }
-                    IconButton(onClick = onNudgeForward, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.ChevronRight, contentDescription = "Nudge selection right")
-                    }
-                    IconButton(
-                        onClick = onOpenClipSettings,
-                        enabled = canOpenClipSettings,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Settings,
-                            contentDescription = "Clip functions (volume, pitch, speed, fades)",
-                        )
-                    }
-                    IconButton(onClick = onSplit, enabled = canSplit, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.ContentCut, contentDescription = "Split at playhead")
-                    }
-                    IconButton(onClick = onMerge, enabled = canMerge, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.CallMerge, contentDescription = "Merge selected clips")
-                    }
-                    IconButton(onClick = onZoomToSelection, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Crop, contentDescription = "Zoom to selection")
-                    }
-                } else {
-                    // General actions (no selection)
-                    IconButton(onClick = onRecord, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Mic, contentDescription = "Record audio")
-                    }
-                    IconButton(onClick = onAddMarker, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Flag, contentDescription = "Add marker at playhead")
-                    }
-                    IconButton(onClick = onToggleMetronome, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Filled.MusicNote,
-                            contentDescription = "Metronome",
-                            tint = if (metronomeOn) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        )
-                    }
-                    // A-B loop marks at the playhead
-                    TextButton(onClick = onToggleLoopStart, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text("A${loopRange?.let { " " + formatTimeMs(it.first) } ?: ""}")
-                    }
-                    TextButton(onClick = onToggleLoopEnd, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text("B${loopRange?.let { " " + formatTimeMs(it.second) } ?: ""}")
-                    }
-                    if (loopRange != null) {
-                        IconButton(onClick = onClearLoop, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Clear loop")
-                        }
-                    }
-                    TextButton(onClick = onToggleSnap, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text(if (snapEnabled) "Snap on" else "Snap off")
-                    }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onAddTrack, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Icon(Icons.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(2.dp))
-                        Text("Track")
-                    }
-                    // Video projects: add an overlay (PiP) video track
-                    if (onAddVideoTrack != null) {
-                        TextButton(onClick = onAddVideoTrack, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Icon(Icons.Filled.VideoCall, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(2.dp))
-                            Text("Video")
-                        }
-                    }
+                )
+            }
+            // A-B loop marks at the playhead
+            TextButton(onClick = onToggleLoopStart, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("A${loopRange?.let { " " + formatTimeMs(it.first) } ?: ""}")
+            }
+            TextButton(onClick = onToggleLoopEnd, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("B${loopRange?.let { " " + formatTimeMs(it.second) } ?: ""}")
+            }
+            if (loopRange != null) {
+                IconButton(onClick = onClearLoop, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Clear, contentDescription = "Clear loop")
+                }
+            }
+            TextButton(onClick = onToggleSnap, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text(if (snapEnabled) "Snap on" else "Snap off")
+            }
+
+            ToolbarDivider()
+
+            // --- Timeline view ---
+            IconButton(onClick = onZoomOut, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
+            }
+            IconButton(onClick = onZoomIn, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
+            }
+            IconButton(onClick = onFit, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.FitScreen, contentDescription = "Fit whole project")
+            }
+
+            ToolbarDivider()
+
+            // --- Track creation ---
+            TextButton(onClick = onAddTrack, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Icon(Icons.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(2.dp))
+                Text("Track")
+            }
+            // Video projects: add an overlay (PiP) video track
+            if (onAddVideoTrack != null) {
+                TextButton(onClick = onAddVideoTrack, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Icon(Icons.Filled.VideoCall, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text("Video")
+                }
+            }
+        }
+    }
+}
+
+/** Thin vertical separator between tool groups in [EditToolbar]. */
+@Composable
+private fun ToolbarDivider() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 4.dp)
+            .width(1.dp)
+            .height(24.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+    )
+}
+
+/**
+ * Pinch-to-zoom for the timeline (ruler and lanes).
+ *
+ * The detector watches the [PointerEventPass.Initial] pass as an OUTER node
+ * (place this modifier before the scroll modifiers): with two or more
+ * fingers down it consumes the events right away, so the clips/ruler below
+ * never see them — a pinch cannot select, move or trim a clip and cannot
+ * scroll. With a single finger nothing is consumed, so tap/drag/scroll keep
+ * working exactly as before.
+ */
+internal fun Modifier.pinchZoom(onZoom: (Float) -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var pinching = false
+        var lastDist = 0f
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val active = event.changes.filter { it.pressed }
+            when {
+                active.size >= 2 -> {
+                    pinching = true
+                    val a = active[0].position
+                    val b = active[1].position
+                    val d = kotlin.math.hypot(
+                        (a.x - b.x).toDouble(), (a.y - b.y).toDouble(),
+                    ).toFloat()
+                    // consume in the Initial pass: children never see this
+                    event.changes.forEach { it.consume() }
+                    if (lastDist > 0f && d > 0f) onZoom(d / lastDist)
+                    lastDist = d
+                }
+                pinching -> {
+                    // fingers lifting after a pinch: keep consuming so no
+                    // pending tap/drag on a child fires at the end
+                    event.changes.forEach { it.consume() }
+                    if (active.isEmpty()) return@awaitEachGesture
+                }
+                else -> {
+                    if (active.isEmpty()) return@awaitEachGesture
                 }
             }
         }
@@ -1183,6 +1343,7 @@ private fun TimelineArea(
                 modifier = Modifier
                     .weight(1f)
                     .height(rulerHeight)
+                    .pinchZoom { viewModel.zoomBy(it) }
                     .horizontalScroll(hScroll)
             ) {
                 RulerCanvas(
@@ -1233,6 +1394,7 @@ private fun TimelineArea(
                     // after them it would measure the scrollable content
                     // (contentWidth), not the viewport.
                     .onSizeChanged { viewportWidthPx = it.width }
+                    .pinchZoom { viewModel.zoomBy(it) }
                     .horizontalScroll(hScroll)
                     .verticalScroll(vScroll)
             ) {
@@ -2080,6 +2242,45 @@ internal fun TrimHandle(
 // ==========================================================================
 // Project settings dialog (rename + video output config)
 // ==========================================================================
+
+/**
+ * "Save as" dialog: saves the current project as a NEW project (a fork) with
+ * the given name, like "Save a copy" in professional editors. The current
+ * project stays open and untouched.
+ */
+@Composable
+private fun SaveAsDialog(
+    initialName: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save as new project") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Project name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(name.trim())
+                    onDismiss()
+                },
+                enabled = name.trim().isNotEmpty(),
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
 
 /**
  * Project-level settings: name, and — for projects with video clips — the

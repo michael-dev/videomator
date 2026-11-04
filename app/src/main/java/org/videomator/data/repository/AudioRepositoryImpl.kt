@@ -73,14 +73,7 @@ class AudioRepositoryImpl(
         )
     }
     
-    override fun getSupportedFormats(): List<AudioFormat> {
-        return AudioFormat.ALL
-    }
     
-    override fun isFormatSupported(format: String): Boolean {
-        return SUPPORTED_EXTENSIONS.contains(format.lowercase()) ||
-               SUPPORTED_MIME_TYPES.contains(format.lowercase())
-    }
     
     override suspend fun importAudio(context: Context, uri: Uri): Result<String> {
         return withContext(Dispatchers.IO) {
@@ -144,64 +137,7 @@ class AudioRepositoryImpl(
         }
     }
     
-    override suspend fun importMultipleAudio(
-        context: Context,
-        uris: List<Uri>
-    ): Result<List<String>> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                uris.map { uri ->
-                    importAudio(context, uri).getOrThrow()
-                }
-            }.mapError { error ->
-                when (error) {
-                    is MediaError -> error
-                    else -> MediaError.FileError.ReadFailed("", error)
-                }
-            }
-        }
-    }
     
-    override suspend fun extractAudioFromVideo(
-        context: Context,
-        videoUri: Uri,
-        outputPath: String,
-    ): Result<String> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                // Validate the MIME type
-                val resolver: ContentResolver = context.contentResolver
-                val mimeType = resolver.getType(videoUri)?.lowercase()
-                if (mimeType == null || !VIDEO_MIME_TYPES.contains(mimeType)) {
-                    throw IllegalArgumentException(
-                        "URI is not a supported video format: $mimeType"
-                    )
-                }
-
-                // Copy the video to a local file so the platform decoder can
-                // read it (content URIs are not seekable for MediaExtractor)
-                val tempVideo = File(context.cacheDir, "extract_${UUID.randomUUID()}.tmp")
-                resolver.openInputStream(videoUri)?.use { input ->
-                    tempVideo.outputStream().use { output -> input.copyTo(output) }
-                }
-
-                // Decode the audio track to PCM and write it as WAV
-                val outputFile = File(outputPath)
-                outputFile.parentFile?.mkdirs()
-                val pcm = MediaPcmDecoder().decodeToStereo44k(tempVideo.absolutePath)
-                WavEncoder.write(pcm, outputFile)
-                tempVideo.delete()
-
-                outputPath
-            }.mapError { error ->
-                when (error) {
-                    is IllegalArgumentException ->
-                        MediaError.FileError.InvalidFormat(videoUri.toString(), "video/*")
-                    else -> MediaError.FileError.ReadFailed(videoUri.toString(), error)
-                }
-            }
-        }
-    }
 
     override suspend fun getAudioDuration(filePath: String): Result<Long> {
         return withContext(Dispatchers.IO) {
@@ -306,63 +242,9 @@ class AudioRepositoryImpl(
         }
     }
     
-    override suspend fun validateAudioFile(filePath: String): Result<Boolean> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                val file = File(filePath)
-                if (!file.exists()) {
-                    return@runCatchingSuspend false
-                }
-                
-                val extension = file.extension.lowercase()
-                SUPPORTED_EXTENSIONS.contains(extension)
-            }.mapError { error ->
-                MediaError.FileError.ReadFailed(filePath, error)
-            }
-        }
-    }
     
-    override suspend fun validateAudioUri(
-        context: Context,
-        uri: Uri
-    ): Result<Boolean> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                val resolver: ContentResolver = context.contentResolver
-                val mimeType = resolver.getType(uri)?.lowercase()
-                
-                mimeType?.let { mt ->
-                    SUPPORTED_MIME_TYPES.contains(mt) || VIDEO_MIME_TYPES.contains(mt)
-                } ?: false
-            }.mapError { error ->
-                MediaError.FileError.ReadFailed(uri.toString(), error)
-            }
-        }
-    }
     
-    override suspend fun deleteFile(filePath: String): Result<Boolean> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                val file = File(filePath)
-                if (file.exists()) {
-                    file.delete()
-                }
-                true
-            }.mapError { error ->
-                MediaError.FileError.WriteFailed(filePath, error)
-            }
-        }
-    }
     
-    override suspend fun cleanupTempFiles(): Result<Int> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                tempFileManager.cleanup()
-            }.mapError { error ->
-                MediaError.FileError.WriteFailed("", error)
-            }
-        }
-    }
     
     /**
      * Gets the file path from a URI.

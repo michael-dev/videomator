@@ -41,10 +41,6 @@ class ProjectRepositoryImpl(
         }
     }
 
-    override fun getTempDirectory(context: Context): File {
-        return context.cacheDir
-    }
-
     override suspend fun saveProject(project: Project): Result<String> {
         return withContext(Dispatchers.IO) {
             runCatchingSuspend {

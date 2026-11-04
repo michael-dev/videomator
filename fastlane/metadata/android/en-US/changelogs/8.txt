@@ -1,0 +1,10 @@
+v0.6.3 - Editor UX, export progress, render performance:
+- Editor UI reorganized like desktop NLEs: top app bar with project actions (undo/redo, save, export, import, settings, More menu), transport bar (play/stop/time) directly above the preview, and a fixed scrollable edit toolbar between preview and timeline (split/merge/delete/duplicate/nudge/clip settings, record/marker/metronome/A-B loop/snap, zoom controls, add track)
+- "Save as..." in the More menu: forks the current project into a new project (Save-a-copy pattern, name prefilled "<name> (copy)")
+- Export shows a real 0-100% progress bar with elapsed time and a minute-rounded ETA that refreshes at most once per minute
+- Pinch-to-zoom on the timeline (ruler and lanes, also over clips) without triggering clip selection/drag during the gesture
+- Fix "infinite" render on trimmed / low-fps clips: VideoFrameReader no longer seeks back on every frame (frame-hold + seek only on real backward jumps), faster fixed-point bilinear scale, bulk row copy of decoded frames
+- Fix squashed preview frame when playback stops at the end of a video
+- Seamless clip switching in the preview: next clip is preloaded and the player swap is atomic, no more stale-frame flash at cuts
+- Playback fluidity: preview recomposition isolated from the rest of the editor (janky frames 25% -> 12%), preview state throttled to 30 fps while playing
+- Cleanup: removed dead legacy single-file video operations (trim/speed/transform/concat/extract-audio) and unused repository/use-case methods; GenerateThumbnailUseCase removed (thumbnails come straight from VideoRepository.extractFrame)

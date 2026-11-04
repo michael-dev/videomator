@@ -93,10 +93,69 @@ class VideoPreviewPlayer(
         }
     }
 
+    // --- Standby player: the next clip, prepared in advance (no surface) so
+    // that switching at the cut is instant. Without it, releasing the old
+    // player immediately leaves its last frame on the surface until the new
+    // one finishes preparing — a visible flash of the previous clip.
+    private var standby: MediaPlayer? = null
+    private var standbyPath: String? = null
+    private var standbyReady = false
+    private var pendingSwapPath: String? = null
+    private var pendingSwapMs = 0L
+
+    private fun configurePlayer(mp: MediaPlayer) {
+        // Letterbox (SCALE_TO_FIT): the video keeps its aspect ratio inside
+        // the preview surface — no squashing/stretching for portrait or
+        // unusual sizes; the bars stay black like the surface background.
+        mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
+        // Preview is always muted: audio comes from the mixer engine.
+        mp.setVolume(0f, 0f)
+        mp.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build()
+        )
+    }
+
+    /**
+     * Prepares [path] in a standby player (without a surface) so a later
+     * [playClip] for the same path can swap in immediately at the cut.
+     */
+    fun preloadClip(path: String) {
+        if (path.isBlank() || path == currentPath || path == standbyPath) return
+        releaseStandby()
+        try {
+            val mp = MediaPlayer()
+            mp.setDataSource(context, Uri.fromFile(File(path)))
+            configurePlayer(mp)
+            mp.setOnPreparedListener {
+                if (standbyPath == path) {
+                    standbyReady = true
+                    if (pendingSwapPath == path) adoptStandby(pendingSwapMs)
+                }
+            }
+            mp.setOnErrorListener { _, what, extra ->
+                Log.e(TAG, "Standby player error: what=$what extra=$extra")
+                if (standbyPath == path) releaseStandby()
+                true
+            }
+            standby = mp
+            standbyPath = path
+            standbyReady = false
+            mp.prepareAsync()
+        } catch (e: Exception) {
+            Log.e(TAG, "Cannot preload $path", e)
+            releaseStandby()
+        }
+    }
+
     /**
      * Loads [path] (a local file) and seeks to [fromSourceMs]. When the
-     * clip is already loaded, only seeks. Starts playback when the
-     * transport wants to be playing.
+     * clip is already loaded, only seeks. For a different clip: if a preloaded
+     * standby is ready, swap to it at once; otherwise pause the current
+     * player (it keeps showing the frame at the cut) and swap as soon as the
+     * standby finishes preparing.
      */
     fun playClip(path: String, fromSourceMs: Long) {
         if (path.isBlank()) return
@@ -104,44 +163,49 @@ class VideoPreviewPlayer(
             seekTo(fromSourceMs)
             return
         }
-        releasePlayer()
-        currentPath = path
-        pendingSeekMs = fromSourceMs.coerceAtLeast(0L)
-        wantPlaying = wantPlaying // keep transport state
+        val target = fromSourceMs.coerceAtLeast(0L)
+        if (standbyPath == path && standbyReady) {
+            adoptStandby(target)
+            return
+        }
+        pendingSwapPath = path
+        pendingSwapMs = target
         try {
-            val mp = MediaPlayer()
-            mp.setDataSource(context, Uri.fromFile(File(path)))
-            surface?.let { mp.setSurface(it) }
-            // Letterbox (SCALE_TO_FIT): the video keeps its aspect ratio inside
-            // the preview surface — no squashing/stretching for portrait or
-            // unusual sizes; the bars stay black like the surface background.
-            mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-            // Preview is always muted: audio comes from the mixer engine.
-            mp.setVolume(0f, 0f)
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                    .build()
-            )
-            mp.setOnPreparedListener { player ->
+            mediaPlayer?.pause()
+        } catch (_: Exception) {
+        }
+        if (standbyPath != path || standby == null) preloadClip(path)
+        if (standbyPath == path && standbyReady) adoptStandby(target)
+    }
+
+    /** Makes the prepared standby player the current one and releases the old. */
+    private fun adoptStandby(sourceMs: Long) {
+        val mp = standby ?: return
+        val path = standbyPath ?: return
+        standby = null
+        standbyPath = null
+        standbyReady = false
+        pendingSwapPath = null
+        val old = mediaPlayer
+        currentPath = path
+        pendingSeekMs = sourceMs
+        try {
+            // Detach and release the old player FIRST (listeners cleared so a
+            // late error/completion from it cannot touch the shared state),
+            // then attach the new one: never two producers on one surface.
+            old?.let {
                 try {
-                    Log.d(TAG, "MediaPlayer video size: ${player.videoWidth}x${player.videoHeight}")
-                    _videoSize.value = player.videoWidth to player.videoHeight
-                    player.seekTo(pendingSeekMs.toInt())
-                    _positionMs.value = pendingSeekMs
-                    if (wantPlaying) {
-                        player.start()
-                        _isPlaying.value = true
-                        mainHandler.removeCallbacks(positionPoller)
-                        mainHandler.post(positionPoller)
-                    } else {
-                        _isPlaying.value = false
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "onPrepared failed", e)
+                    it.setOnErrorListener(null)
+                    it.setOnCompletionListener(null)
+                    it.setSurface(null)
+                } catch (_: Exception) {
+                }
+                try {
+                    it.release()
+                } catch (_: Exception) {
                 }
             }
+            surface?.let { mp.setSurface(it) }
             mp.setOnCompletionListener {
                 _isPlaying.value = false
                 mainHandler.removeCallbacks(positionPoller)
@@ -152,17 +216,40 @@ class VideoPreviewPlayer(
                 mainHandler.removeCallbacks(positionPoller)
                 true
             }
+            Log.d(TAG, "MediaPlayer video size: ${mp.videoWidth}x${mp.videoHeight}")
+            _videoSize.value = mp.videoWidth to mp.videoHeight
+            mp.seekTo(sourceMs.toInt())
+            _positionMs.value = sourceMs
             mediaPlayer = mp
-            mp.prepareAsync()
+            if (wantPlaying) {
+                mp.start()
+                _isPlaying.value = true
+                mainHandler.removeCallbacks(positionPoller)
+                mainHandler.post(positionPoller)
+            } else {
+                _isPlaying.value = false
+            }
         } catch (e: Exception) {
-            Log.e(TAG, "Cannot play $path", e)
-            releasePlayer()
+            Log.w(TAG, "Cannot adopt standby $path", e)
         }
+    }
+
+    private fun releaseStandby() {
+        try {
+            standby?.release()
+        } catch (_: Exception) {
+        }
+        standby = null
+        standbyPath = null
+        standbyReady = false
     }
 
     /** Starts or pauses playback of the current clip. */
     fun setPlaying(playing: Boolean) {
         wantPlaying = playing
+        // While a clip swap is pending the old player is paused on purpose;
+        // the standby player will be started (or not) when it is adopted.
+        if (pendingSwapPath != null) return
         val mp = mediaPlayer ?: return
         try {
             if (playing) {
@@ -207,6 +294,8 @@ class VideoPreviewPlayer(
     /** Releases the player (call when the editor leaves the screen). */
     fun release() {
         releasePlayer()
+        releaseStandby()
+        pendingSwapPath = null
         surface = null
     }
 

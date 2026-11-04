@@ -22,7 +22,6 @@ import org.videomator.domain.repository.VideoRepository
 import org.videomator.domain.usecase.project.ImportAudioUseCase
 import org.videomator.domain.usecase.project.RecordAudioUseCase
 import org.videomator.domain.usecase.video.ExportVideoUseCase
-import org.videomator.domain.usecase.video.GenerateThumbnailUseCase
 import org.videomator.domain.usecase.video.ImportVideoUseCase
 import java.io.File
 
@@ -130,11 +129,6 @@ object AppModule {
             videoProcessingRepository = _videoProcessingRepository,
         )
     }
-    private val _generateThumbnailUseCase: GenerateThumbnailUseCase by lazy {
-        GenerateThumbnailUseCase(
-            videoRepository = _videoRepository,
-        )
-    }
 
     // Public accessors
     /** Application context (available after [initialize]). */
@@ -153,7 +147,6 @@ object AppModule {
     val metronome: Metronome get() = _metronome
     val importVideoUseCase: ImportVideoUseCase get() = _importVideoUseCase
     val exportVideoUseCase: ExportVideoUseCase get() = _exportVideoUseCase
-    val generateThumbnailUseCase: GenerateThumbnailUseCase get() = _generateThumbnailUseCase
     val audioPcmCache: AudioPcmCache get() = _audioPcmCache
     val audioMixerEngine: AudioMixerEngine get() = _audioMixerEngine
     val videoPreviewPlayer: VideoPreviewPlayer get() = _videoPreviewPlayer

@@ -3,8 +3,6 @@ package org.videomator.domain.usecase.video
 import org.videomator.domain.model.audio.Project
 import org.videomator.domain.model.result.MediaError
 import org.videomator.domain.model.result.Result
-import org.videomator.domain.model.video.VideoClip
-import org.videomator.domain.model.video.VideoFormat
 import org.videomator.domain.repository.VideoProcessingRepository
 import java.io.File
 import java.text.SimpleDateFormat
@@ -52,42 +50,6 @@ class ExportVideoUseCase(
             Result.fromException(e)
         }
     }
-
-    /**
-     * Exports a single video clip (with its edits applied) to a file.
-     *
-     * @param clip Clip to export
-     * @param outputPath Destination file path
-     * @param onProgress Progress callback (0..1)
-     * @return Result containing the exported file path
-     */
-    suspend fun exportClip(
-        clip: VideoClip,
-        outputPath: String,
-        onProgress: (Float) -> Unit = {},
-    ): Result<String> {
-        return try {
-            val project = Project(
-                name = clip.name,
-                tracks = emptyList(),
-                videoTracks = listOf(
-                    org.videomator.domain.model.video.VideoTrack(
-                        id = 1,
-                        name = "Video 1",
-                        clips = mutableListOf(clip),
-                    ),
-                ),
-            )
-            exportProject(project, outputPath, onProgress)
-        } catch (e: Exception) {
-            Result.fromException(e)
-        }
-    }
-
-    /**
-     * The export formats the app can write.
-     */
-    fun getExportFormats(): List<VideoFormat> = VideoFormat.EXPORTABLE
 
     /**
      * Generates a default export path for a project.

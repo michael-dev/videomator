@@ -17,22 +17,6 @@ interface AppSettingsRepository {
     // ====================================================================
 
     /**
-     * Gets the dark theme preference (legacy boolean API).
-     *
-     * @return true for dark theme, false for light theme
-     */
-    fun getDarkThemePreference(): Boolean = getThemeMode() == THEME_DARK
-
-    /**
-     * Sets the dark theme preference (legacy boolean API).
-     *
-     * @param useDarkTheme true for dark theme, false for light theme
-     */
-    fun setDarkThemePreference(useDarkTheme: Boolean) {
-        setThemeMode(if (useDarkTheme) THEME_DARK else THEME_LIGHT)
-    }
-
-    /**
      * Gets the theme mode: [THEME_SYSTEM], [THEME_DARK] or [THEME_LIGHT].
      */
     fun getThemeMode(): Int

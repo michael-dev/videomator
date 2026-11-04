@@ -52,6 +52,10 @@ class VideoFrameReader(
     private var lastPtsUs: Long = -1L
     private var inputDone = false
 
+    /** Last frame returned by [frameAt] and its pts (frame-hold cache). */
+    private var lastReturned: YuvFrame? = null
+    private var lastReturnedPts: Long = -1L
+
     init {
         open()
     }
@@ -105,21 +109,38 @@ class VideoFrameReader(
         val dec = codec ?: return null
         val ex = extractor ?: return null
 
-        // Seek when going backwards or jumping far forward
-        if (lastPtsUs >= 0 && (timeUs < lastPtsUs || timeUs - lastPtsUs > 2_000_000L)) {
+        // Frame hold: the target lies between the last returned frame and the
+        // next already-decoded frame, so the cached frame is still the latest
+        // one at or before the target — return it without decoding anything.
+        val cached = lastReturned
+        if (cached != null && lastReturnedPts >= 0 && timeUs >= lastReturnedPts && timeUs < lastPtsUs) {
+            return cached
+        }
+
+        // Seek only on a genuine backward request (before the last RETURNED
+        // frame) or a large forward jump. Comparing against the last decoded
+        // pts instead would seek on every output frame whenever the source
+        // frame rate is at/below the output rate (or VFR): after a frame-hold
+        // the decoder is always slightly past the target, and each spurious
+        // seek re-decodes everything from the previous keyframe.
+        if (lastPtsUs >= 0 && (timeUs < lastReturnedPts || timeUs - lastPtsUs > 2_000_000L)) {
             ex.seekTo(timeUs.coerceAtLeast(0L), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             dec.flush()
             lastPtsUs = -1L
+            lastReturnedPts = -1L
+            lastReturned = null
             inputDone = false
         }
 
         val info = MediaCodec.BufferInfo()
         var idleRounds = 0
         var candidate: YuvFrame? = null
+        var candidatePts = -1L
         while (true) {
             if (!inputDone) {
                 val inIdx = dec.dequeueInputBuffer(TIMEOUT_US)
                 if (inIdx >= 0) {
+                    idleRounds = 0
                     val buf = dec.getInputBuffer(inIdx)!!
                     val size = ex.readSampleData(buf, 0)
                     if (size < 0) {
@@ -140,35 +161,44 @@ class VideoFrameReader(
                 outIdx >= 0 -> {
                     idleRounds = 0
                     val pts = info.presentationTimeUs
+                    lastPtsUs = pts
                     val image = dec.getOutputImage(outIdx)
-                    if (image != null) {
-                        val frame = image.toYuvFrame()
-                        dec.releaseOutputBuffer(outIdx, false)
+                    try {
+                        val frame = image?.toYuvFrame()
                         if (frame != null) {
-                            lastPtsUs = pts
                             if (pts <= timeUs) {
                                 // Keep decoding: the next frame may still be
                                 // at or before the target time.
                                 candidate = frame
+                                candidatePts = pts
                             } else {
                                 // First frame past the target: show the latest
                                 // frame at or before it (frame hold).
-                                return candidate ?: frame
+                                val result = candidate ?: frame
+                                lastReturned = result
+                                lastReturnedPts = if (candidate != null) candidatePts else pts
+                                return result
                             }
                         }
-                    } else {
+                    } finally {
+                        image?.close()
                         dec.releaseOutputBuffer(outIdx, false)
                     }
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                        if (candidate != null) {
+                            lastReturned = candidate
+                            lastReturnedPts = candidatePts
+                        }
                         return candidate
                     }
                 }
                 outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                    // After EOS is queued the decoder may report TRY_AGAIN a
-                    // few times before delivering the final buffers: retry a
-                    // bounded number of rounds before giving up.
-                    if (inputDone && ++idleRounds > 100) {
-                        return candidate
+                    // Bounded stall: after EOS is queued the decoder may report
+                    // TRY_AGAIN a few times before the final buffers; a wedged
+                    // decoder must not spin forever (each round waits
+                    // TIMEOUT_US), so give up and return what we have.
+                    if (++idleRounds > if (inputDone) 100 else 300) {
+                        return candidate ?: lastReturned
                     }
                 }
             }
@@ -198,8 +228,8 @@ class VideoFrameReader(
      */
     private fun Image.toYuvFrame(): YuvFrame? {
         if (format != ImageFormat.YUV_420_888 || planes.size < 3) return null
-        val w = width
-        val h = height
+        val w = this.width
+        val h = this.height
         val yPlane = planes[0]
         val uPlane = planes[1]
         val vPlane = planes[2]
@@ -219,12 +249,23 @@ class VideoFrameReader(
         val buffer: ByteBuffer = plane.buffer
         val rowStride = plane.rowStride
         val pixelStride = plane.pixelStride
-        if (pixelStride == 1 && rowStride == w) {
-            buffer.get(dst, 0, w * h)
+        if (pixelStride == 1) {
+            // Planar plane: bulk-copy row by row (fast even when the rows are
+            // padded, i.e. rowStride > w).
+            if (rowStride == w) {
+                buffer.get(dst, 0, w * h)
+            } else {
+                for (y in 0 until h) {
+                    buffer.position(y * rowStride)
+                    buffer.get(dst, y * w, w)
+                }
+            }
             return
         }
+        // Interleaved plane (pixelStride > 1): per-pixel gather.
         val row = ByteArray(rowStride)
         for (y in 0 until h) {
+            buffer.position(y * rowStride)
             buffer.get(row, 0, minOf(rowStride, buffer.remaining()).coerceAtLeast(0))
             var srcPos = 0
             var dstPos = y * w

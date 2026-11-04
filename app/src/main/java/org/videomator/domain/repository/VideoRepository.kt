@@ -5,36 +5,24 @@ import android.graphics.Bitmap
 import android.net.Uri
 import org.videomator.domain.model.result.Result
 import org.videomator.domain.model.video.VideoFileInfo
-import org.videomator.domain.model.video.VideoFormat
-import org.videomator.domain.model.video.VideoTransform
-import java.io.File
 
 /**
  * Repository interface for video file operations.
  *
- * This interface defines the contract for importing, probing and managing
- * video files. Implementations use the Android platform APIs
- * (ContentResolver, MediaMetadataRetriever).
+ * This interface defines the contract for importing and probing video files.
+ * Implementations use the Android platform APIs (ContentResolver,
+ * MediaMetadataRetriever).
  */
 interface VideoRepository {
 
     /**
-     * Imports a video file from a URI into a temporary location.
+     * Imports a video file from a URI into a durable app-local copy.
      *
      * @param context Android context for file access
      * @param uri URI of the video file
      * @return Result containing the path to the imported file
      */
     suspend fun importVideo(context: Context, uri: Uri): Result<String>
-
-    /**
-     * Imports multiple video files.
-     *
-     * @param context Android context
-     * @param uris List of URIs to import
-     * @return Result containing list of imported file paths
-     */
-    suspend fun importMultipleVideo(context: Context, uris: List<Uri>): Result<List<String>>
 
     /**
      * Probes a video file: duration, resolution, rotation, fps, audio presence.
@@ -66,42 +54,10 @@ interface VideoRepository {
         timeMs: Long,
         maxWidth: Int = 320,
     ): Result<Bitmap>
-
-    /**
-     * Validates if a file is a supported video format.
-     */
-    suspend fun validateVideoFile(filePath: String): Result<Boolean>
-
-    /**
-     * Validates if a URI points to a supported video format.
-     */
-    suspend fun validateVideoUri(context: Context, uri: Uri): Result<Boolean>
-
-    /**
-     * Deletes a file.
-     */
-    suspend fun deleteFile(filePath: String): Result<Boolean>
-
-    /**
-     * Cleans up temporary files.
-     *
-     * @return Result containing the number of deleted files
-     */
-    suspend fun cleanupTempFiles(): Result<Int>
-
-    /**
-     * Gets the list of supported video file formats.
-     */
-    fun getSupportedFormats(): List<VideoFormat>
-
-    /**
-     * Checks if a format (extension or MIME type) is supported.
-     */
-    fun isFormatSupported(format: String): Boolean
 }
 
 /**
- * Repository interface for video processing operations.
+ * Repository interface for video project rendering.
  *
  * Implementations render video with the platform codecs
  * (MediaExtractor/MediaCodec/MediaMuxer): no native dependencies.
@@ -119,67 +75,6 @@ interface VideoProcessingRepository {
      */
     suspend fun renderProjectVideo(
         project: org.videomator.domain.model.audio.Project,
-        outputPath: String,
-        onProgress: (Float) -> Unit = {},
-    ): Result<String>
-
-    /**
-     * Trims a video file to the given source range (re-encode).
-     *
-     * @param inputPath Path to the input file
-     * @param outputPath Path for the output file
-     * @param startMs Start time in milliseconds
-     * @param endMs End time in milliseconds
-     * @param onProgress Progress callback (0..1)
-     */
-    suspend fun trimVideo(
-        inputPath: String,
-        outputPath: String,
-        startMs: Long,
-        endMs: Long,
-        onProgress: (Float) -> Unit = {},
-    ): Result<String>
-
-    /**
-     * Changes the playback speed of a video (video and audio together).
-     *
-     * @param speed Speed multiplier (0.25 to 4.0, 1.0 = normal)
-     */
-    suspend fun changeVideoSpeed(
-        inputPath: String,
-        outputPath: String,
-        speed: Float,
-        onProgress: (Float) -> Unit = {},
-    ): Result<String>
-
-    /**
-     * Applies a visual transform (rotation, flips, crop, scale, color
-     * adjustments) to a video file (re-encode).
-     */
-    suspend fun applyVideoTransform(
-        inputPath: String,
-        outputPath: String,
-        transform: VideoTransform,
-        onProgress: (Float) -> Unit = {},
-    ): Result<String>
-
-    /**
-     * Concatenates video files (re-encode to a common format).
-     *
-     * @param inputPaths List of input file paths, in order
-     * @param outputPath Path for the concatenated file
-     */
-    suspend fun concatVideos(
-        inputPaths: List<String>,
-        outputPath: String,
-        onProgress: (Float) -> Unit = {},
-    ): Result<String>
-
-    /**
-     * Extracts the audio track of a video file into a WAV file.
-     */
-    suspend fun extractAudioFromVideo(
-        inputPath: String,
         outputPath: String,
         onProgress: (Float) -> Unit = {},
     ): Result<String>

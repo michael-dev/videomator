@@ -196,6 +196,7 @@ class EditorViewModel(
         // preview are, so playback does not recompose the whole timeline.
         viewModelScope.launch {
             var lastUiEmit = 0L
+            var lastPreviewEmit = 0L
             mixer.positionMs.collect { pos ->
                 // A-B loop: jump back to the loop start when the end is reached
                 val loop = _loopRange.value
@@ -203,8 +204,15 @@ class EditorViewModel(
                     mixer.seekTo(loop.first)
                     return@collect
                 }
-                updatePreviewState(pos)
                 val now = System.currentTimeMillis()
+                // While playing, throttle the preview state to ~30 fps (the
+                // mixer emits every audio chunk, ~43 Hz): the drift
+                // correction only needs 30 Hz, and every emission would
+                // recompose the preview area.
+                if (!mixer.isPlaying || now - lastPreviewEmit >= 33L) {
+                    updatePreviewState(pos)
+                    lastPreviewEmit = now
+                }
                 if (!mixer.isPlaying || now - lastUiEmit >= 33L) {
                     _playheadUi.value = pos
                     lastUiEmit = now
@@ -389,6 +397,20 @@ class EditorViewModel(
                 ensureProjectThumbnail(project)
             }
             onResult(path)
+        }
+    }
+
+    /**
+     * Saves the current project as a NEW project (fork) named [newName],
+     * leaving the current project open and untouched. The copy snapshots the
+     * current in-memory state (including unsaved edits).
+     */
+    fun saveProjectAs(newName: String, onResult: (String?) -> Unit) {
+        val project = currentProject ?: run { onResult(null); return }
+        val name = newName.trim().ifBlank { "${project.name} (copy)" }
+        viewModelScope.launch {
+            val result = projectRepository.saveProjectAs(project, name)
+            onResult(result.getOrNull())
         }
     }
 
@@ -1350,6 +1372,11 @@ class EditorViewModel(
     /** True once the user has zoomed manually (disables auto-fit). */
     private var hasUserZoomed = false
 
+    /** Multiplies the current zoom by [factor] (pinch-to-zoom), clamped. */
+    fun zoomBy(factor: Float) {
+        setZoom(_timelineState.value.zoomLevel * factor)
+    }
+
     /** Manual zoom (pinch or buttons): disables auto-fit. */
     fun setZoom(zoom: Float) {
         hasUserZoomed = true
@@ -1518,13 +1545,24 @@ class EditorViewModel(
             return
         }
         val playing = mixer.isPlaying
-        val clip = project.baseVideoTrack?.clips?.firstOrNull {
+        val baseClips = project.baseVideoTrack?.clips.orEmpty()
+        // A clip owns [timelineStartMs, timelineEndMs); the end is exclusive so
+        // that a playhead resting exactly on a cut point shows the next clip.
+        // Exception: when the playhead rests exactly on a clip's end (e.g. right
+        // after playback completes at the project end), show that clip's last
+        // frame — otherwise the preview state loses the clip dimensions and
+        // rotation and the held frame gets stretched into a 16:9 fallback box.
+        val clip = baseClips.firstOrNull {
             posMs >= it.timelineStartMs && posMs < it.timelineEndMs
-        }
+        } ?: baseClips.lastOrNull { it.timelineEndMs == posMs }
         _previewState.value = if (clip != null) {
             val sourceMs = (clip.startTrimMs + (posMs - clip.offsetMs) * clip.speed)
                 .toLong()
                 .coerceIn(0L, clip.durationMs.coerceAtLeast(0L))
+            // Next base-track clip (for preloading the preview player before
+            // the playhead reaches the cut) and time left in the current clip.
+            val idx = baseClips.indexOfFirst { it.id == clip.id }
+            val nextClip = baseClips.getOrNull(idx + 1)
             VideoPreviewState(
                 clipPath = clip.uri,
                 sourceMs = sourceMs,
@@ -1535,6 +1573,8 @@ class EditorViewModel(
                 flipVertical = clip.flipVertical,
                 displayWidth = clip.displayWidth,
                 displayHeight = clip.displayHeight,
+                nextClipPath = nextClip?.uri,
+                msToClipEnd = (clip.timelineEndMs - posMs).coerceAtLeast(0L),
             )
         } else {
             VideoPreviewState(clipPath = null, sourceMs = 0L, isPlaying = playing, clipId = null)
@@ -2226,6 +2266,10 @@ data class VideoPreviewState(
     /** Display (post-rotation) dimensions of the clip, for the preview aspect. */
     val displayWidth: Int = 0,
     val displayHeight: Int = 0,
+    /** Source path of the next base-track clip (to preload before the cut). */
+    val nextClipPath: String? = null,
+    /** Milliseconds from the playhead to the end of the current clip. */
+    val msToClipEnd: Long = Long.MAX_VALUE,
 ) {
     companion object {
         val EMPTY = VideoPreviewState(null, 0L, false, null)

@@ -79,58 +79,90 @@ object YuvTransform {
         val vOut = ByteArray(cw * ch)
 
         bilinearPlane(
-            src = src.y, srcW = src.width, srcH = src.height,
-            srcRowStride = src.rowStrideY, srcPixelStride = 1,
+            src = src.y, srcRowStride = src.rowStrideY, srcPixelStride = 1,
             dst = yOut, dstW = w, dstH = h,
+            table = scaleTable(src.width, src.height, w, h),
         )
         bilinearPlane(
-            src = src.u, srcW = src.chromaWidth, srcH = src.chromaHeight,
-            srcRowStride = src.rowStrideU, srcPixelStride = src.pixelStrideU,
+            src = src.u, srcRowStride = src.rowStrideU, srcPixelStride = src.pixelStrideU,
             dst = uOut, dstW = cw, dstH = ch,
+            table = scaleTable(src.chromaWidth, src.chromaHeight, cw, ch),
         )
         bilinearPlane(
-            src = src.v, srcW = src.chromaWidth, srcH = src.chromaHeight,
-            srcRowStride = src.rowStrideV, srcPixelStride = src.pixelStrideV,
+            src = src.v, srcRowStride = src.rowStrideV, srcPixelStride = src.pixelStrideV,
             dst = vOut, dstW = cw, dstH = ch,
+            table = scaleTable(src.chromaWidth, src.chromaHeight, cw, ch),
         )
         return YuvFrame(w, h, yOut, uOut, vOut)
     }
 
-    /** Bilinear resampling of a single plane into a tightly packed output. */
+    /**
+     * Bilinear resampling of a single plane into a tightly packed output,
+     * using cached 16.16 fixed-point coefficient tables (the per-axis source
+     * positions and weights depend only on the size pair, so they are computed
+     * once and reused across frames — the per-pixel loop stays integer-only).
+     */
     private fun bilinearPlane(
         src: ByteArray,
-        srcW: Int,
-        srcH: Int,
         srcRowStride: Int,
         srcPixelStride: Int,
         dst: ByteArray,
         dstW: Int,
         dstH: Int,
+        table: ScaleTable,
     ) {
-        val xRatio = srcW.toFloat() / dstW
-        val yRatio = srcH.toFloat() / dstH
         for (dy in 0 until dstH) {
             // Sample at the source pixel centers (standard bilinear)
-            val sy = (dy + 0.5f) * yRatio - 0.5f
-            val y0 = sy.toInt().coerceIn(0, srcH - 1)
-            val y1 = (y0 + 1).coerceIn(0, srcH - 1)
-            val fy = (sy - y0).coerceIn(0f, 1f)
-            val row0 = y0 * srcRowStride
-            val row1 = y1 * srcRowStride
+            val row0 = table.y0[dy] * srcRowStride
+            val row1 = table.y1[dy] * srcRowStride
+            val fy = table.fy[dy]
             val dstRow = dy * dstW
             for (dx in 0 until dstW) {
-                val sx = (dx + 0.5f) * xRatio - 0.5f
-                val x0 = sx.toInt().coerceIn(0, srcW - 1)
-                val x1 = (x0 + 1).coerceIn(0, srcW - 1)
-                val fx = (sx - x0).coerceIn(0f, 1f)
-                val p00 = src[row0 + x0 * srcPixelStride].toInt() and 0xFF
-                val p10 = src[row0 + x1 * srcPixelStride].toInt() and 0xFF
-                val p01 = src[row1 + x0 * srcPixelStride].toInt() and 0xFF
-                val p11 = src[row1 + x1 * srcPixelStride].toInt() and 0xFF
-                val top = p00 + (p10 - p00) * fx
-                val bottom = p01 + (p11 - p01) * fx
-                dst[dstRow + dx] = (top + (bottom - top) * fy).roundToInt().coerceIn(0, 255).toByte()
+                val xa = table.x0[dx] * srcPixelStride
+                val xb = table.x1[dx] * srcPixelStride
+                val fx = table.fx[dx]
+                val p00 = src[row0 + xa].toInt() and 0xFF
+                val p10 = src[row0 + xb].toInt() and 0xFF
+                val p01 = src[row1 + xa].toInt() and 0xFF
+                val p11 = src[row1 + xb].toInt() and 0xFF
+                val top = p00 + ((p10 - p00) * fx shr 16)
+                val bottom = p01 + ((p11 - p01) * fx shr 16)
+                dst[dstRow + dx] = (top + ((bottom - top) * fy shr 16)).toByte()
             }
+        }
+    }
+
+    /** 16.16 fixed-point bilinear coefficients for one (src, dst) size pair. */
+    private class ScaleTable(dstW: Int, dstH: Int, srcW: Int, srcH: Int) {
+        val x0 = IntArray(dstW); val x1 = IntArray(dstW); val fx = IntArray(dstW)
+        val y0 = IntArray(dstH); val y1 = IntArray(dstH); val fy = IntArray(dstH)
+        init {
+            val xRatio = srcW.toFloat() / dstW
+            for (dx in 0 until dstW) {
+                val sx = (dx + 0.5f) * xRatio - 0.5f
+                val a = sx.toInt().coerceIn(0, srcW - 1)
+                x0[dx] = a
+                x1[dx] = (a + 1).coerceIn(0, srcW - 1)
+                fx[dx] = ((sx - a).coerceIn(0f, 1f) * 65536f).toInt()
+            }
+            val yRatio = srcH.toFloat() / dstH
+            for (dy in 0 until dstH) {
+                val sy = (dy + 0.5f) * yRatio - 0.5f
+                val a = sy.toInt().coerceIn(0, srcH - 1)
+                y0[dy] = a
+                y1[dy] = (a + 1).coerceIn(0, srcH - 1)
+                fy[dy] = ((sy - a).coerceIn(0f, 1f) * 65536f).toInt()
+            }
+        }
+    }
+
+    private val scaleTables = HashMap<Long, ScaleTable>()
+
+    private fun scaleTable(srcW: Int, srcH: Int, dstW: Int, dstH: Int): ScaleTable {
+        val key = (srcW.toLong() shl 48) or (srcH.toLong() shl 32) or
+            (dstW.toLong() shl 16) or dstH.toLong()
+        return synchronized(scaleTables) {
+            scaleTables.getOrPut(key) { ScaleTable(dstW, dstH, srcW, srcH) }
         }
     }
 

@@ -95,12 +95,14 @@ import kotlin.math.roundToInt
  * audio) on a single clock, so preview audio and video never drift.
  *
  * @param player The shared preview player (from the ViewModel)
- * @param previewState What to show, derived from the playhead position
+ * @param previewStateFlow What to show, derived from the playhead position.
+ *   Collected here (not in the parent screen) so that the per-tick preview
+ *   updates during playback recompose only this preview, not the whole editor.
  */
 @Composable
 fun VideoPreview(
     player: VideoPreviewPlayer,
-    previewState: VideoPreviewState,
+    previewStateFlow: StateFlow<VideoPreviewState>,
     pxPerMs: Float = 0.05f,
     onPreviewTap: () -> Unit = {},
     onPreviewScrub: (deltaMs: Long) -> Unit = {},
@@ -113,6 +115,7 @@ fun VideoPreview(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val surfaceView = remember { SurfaceView(context) }
+    val previewState by previewStateFlow.collectAsState()
     val playerPositionMs by player.positionMs.collectAsState()
     val playheadMs by (playheadMsFlow ?: player.positionMs).collectAsState()
     val playerVideoSize by player.videoSize.collectAsState()
@@ -224,14 +227,31 @@ fun VideoPreview(
             previewState.clipPath?.let { player.playClip(it, previewState.sourceMs) }
         }
 
+        // Preload the next base clip shortly before the cut, so switching at
+        // the boundary is an instant player swap instead of a stale-frame gap.
+        val preloadedForClip = remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(previewState.clipId, previewState.nextClipPath, previewState.msToClipEnd) {
+            val next = previewState.nextClipPath
+            if (next != null && previewState.clipId != null &&
+                previewState.msToClipEnd in 0L..2000L &&
+                preloadedForClip.value != previewState.clipId
+            ) {
+                preloadedForClip.value = previewState.clipId
+                player.preloadClip(next)
+            }
+        }
+
         // Follow the transport play/pause state
         LaunchedEffect(previewState.isPlaying) {
             player.setPlaying(previewState.isPlaying)
         }
 
-        // Scrub while paused: show the frame at the playhead
+        // Scrub while paused: show the frame at the playhead. Skip while a
+        // clip switch is pending (the player still shows the old clip).
         LaunchedEffect(previewState.sourceMs, previewState.isPlaying) {
-            if (!previewState.isPlaying && previewState.clipPath != null) {
+            if (!previewState.isPlaying && previewState.clipPath != null &&
+                player.currentClipPath == previewState.clipPath
+            ) {
                 player.seekTo(previewState.sourceMs)
             }
         }
@@ -241,8 +261,13 @@ fun VideoPreview(
         // POSITION_POLL_MS), so a tight threshold would seek every few
         // hundred ms and make playback stutter; 500 ms absorbs poll jitter
         // and small clock differences while still correcting real desync.
+        // Skip while the player is still on the previous clip (switch pending):
+        // seeking the old player to the new clip's position would flash a
+        // frame of the wrong clip at the cut.
         LaunchedEffect(playerPositionMs, previewState.isPlaying) {
-            if (previewState.isPlaying && previewState.clipPath != null) {
+            if (previewState.isPlaying && previewState.clipPath != null &&
+                player.currentClipPath == previewState.clipPath
+            ) {
                 val drift = abs(playerPositionMs - previewState.sourceMs)
                 if (drift > 500L) {
                     player.seekTo(previewState.sourceMs)
@@ -450,6 +475,7 @@ fun VideoTimelineArea(
                 modifier = Modifier
                     .weight(1f)
                     .height(rulerHeight)
+                    .pinchZoom { viewModel.zoomBy(it) }
                     .horizontalScroll(hScroll)
             ) {
                 RulerCanvas(
@@ -508,6 +534,7 @@ fun VideoTimelineArea(
                     .weight(1f)
                     .fillMaxHeight()
                     .onSizeChanged { viewportWidthPx = it.width }
+                    .pinchZoom { viewModel.zoomBy(it) }
                     .horizontalScroll(hScroll)
                     .verticalScroll(vScroll)
             ) {

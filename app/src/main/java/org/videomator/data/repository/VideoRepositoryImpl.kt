@@ -10,7 +10,6 @@ import org.videomator.data.file.TempFileManager
 import org.videomator.domain.model.result.MediaError
 import org.videomator.domain.model.result.Result
 import org.videomator.domain.model.video.VideoFileInfo
-import org.videomator.domain.model.video.VideoFormat
 import org.videomator.domain.repository.VideoRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,12 +55,6 @@ class VideoRepositoryImpl(
         )
     }
 
-    override fun getSupportedFormats(): List<VideoFormat> = VideoFormat.ALL
-
-    override fun isFormatSupported(format: String): Boolean {
-        return SUPPORTED_EXTENSIONS.contains(format.lowercase()) ||
-            SUPPORTED_MIME_TYPES.contains(format.lowercase())
-    }
 
     override suspend fun importVideo(context: Context, uri: Uri): Result<String> {
         return withContext(Dispatchers.IO) {
@@ -106,21 +99,6 @@ class VideoRepositoryImpl(
         }
     }
 
-    override suspend fun importMultipleVideo(
-        context: Context,
-        uris: List<Uri>,
-    ): Result<List<String>> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                uris.map { uri -> importVideo(context, uri).getOrThrow() }
-            }.mapError { error ->
-                when (error) {
-                    is MediaError -> error
-                    else -> MediaError.FileError.ReadFailed("", error)
-                }
-            }
-        }
-    }
 
     override suspend fun getVideoInfo(filePath: String): Result<VideoFileInfo> {
         return withContext(Dispatchers.IO) {
@@ -261,65 +239,9 @@ class VideoRepositoryImpl(
         return Bitmap.createScaledBitmap(src, maxWidth, h, true)
     }
 
-    override suspend fun validateVideoFile(filePath: String): Result<Boolean> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                val file = File(filePath)
-                if (!file.exists()) return@runCatchingSuspend false
-                val ext = file.extension.lowercase()
-                if (SUPPORTED_EXTENSIONS.contains(ext)) return@runCatchingSuspend true
-                // Fall back to sniffing the container
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(filePath)
-                    val mime = retriever.extractMetadata(
-                        MediaMetadataRetriever.METADATA_KEY_MIMETYPE,
-                    )
-                    mime?.startsWith("video/") == true
-                } catch (e: Exception) {
-                    false
-                } finally {
-                    retriever.release()
-                }
-            }.mapError { error -> MediaError.VideoError.DecodingFailed(filePath, error) }
-        }
-    }
 
-    override suspend fun validateVideoUri(context: Context, uri: Uri): Result<Boolean> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                val mime = context.contentResolver.getType(uri)?.lowercase()
-                if (mime != null) {
-                    return@runCatchingSuspend(
-                        mime.startsWith("video/") || SUPPORTED_MIME_TYPES.contains(mime)
-                    )
-                }
-                // No MIME type: try the display name extension
-                val name = displayNameOf(context, uri) ?: return@runCatchingSuspend false
-                SUPPORTED_EXTENSIONS.contains(name.substringAfterLast('.', "").lowercase())
-            }.mapError { error -> MediaError.VideoError.DecodingFailed(uri.toString(), error) }
-        }
-    }
 
-    override suspend fun deleteFile(filePath: String): Result<Boolean> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                val file = File(filePath)
-                if (file.exists()) {
-                    file.delete()
-                }
-                true
-            }.mapError { error -> MediaError.FileError.WriteFailed(filePath, error) }
-        }
-    }
 
-    override suspend fun cleanupTempFiles(): Result<Int> {
-        return withContext(Dispatchers.IO) {
-            Result.runCatchingSuspend {
-                tempFileManager.cleanup()
-            }.mapError { error -> MediaError.FileError.WriteFailed("", error) }
-        }
-    }
 
     private fun displayNameOf(context: Context, uri: Uri): String? {
         return try {

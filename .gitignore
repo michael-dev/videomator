@@ -192,3 +192,7 @@ __pycache__/
 # - Kotlin GitIgnore: https://github.com/github/gitignore/blob/main/Global/Kotlin.gitignore
 # - Gradle GitIgnore: https://github.com/github/gitignore/blob/main/Global/Gradle.gitignore
 # - Custom rules for Videomator project
+
+# Test artifacts (never commit)
+VID-*.mp4
+audio-test.wav
