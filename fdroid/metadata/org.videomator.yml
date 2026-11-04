@@ -18,6 +18,13 @@ RepoType: git
 Repo: https://git.naxod.com/luca/videomator.git
 
 Builds:
+  - versionName: 0.6.4
+    versionCode: 9
+    commit: 15cd304d190a86cd734abc6decdc5a995622475e
+    timeout: 7200
+    subdir: app
+    gradle:
+      - yes
   - versionName: 0.6.3
     versionCode: 8
     commit: 52636f92b5f1f9509027f38bda522b8748911cb5
@@ -35,5 +42,5 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags v[0-9]+\.[0-9]+\.[0-9]+$
-CurrentVersion: 0.6.3
-CurrentVersionCode: 8
+CurrentVersion: 0.6.4
+CurrentVersionCode: 9
