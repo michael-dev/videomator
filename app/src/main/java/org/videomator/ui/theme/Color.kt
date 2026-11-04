@@ -2,10 +2,11 @@ package org.videomator.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Orange colors
-val DarkOrange = Color(0xFFE64A19)
-val PrimaryOrange = Color(0xFFFF5722)
-val LightOrange = Color(0xFFFF8A65)
+// Logo green palette: vivid green taken from the icon's bright gradient
+// (#8EE4B3 highlight over the #226C5F body) — vivid but readable on dark UI.
+val DarkGreen = Color(0xFF0E8A5F)   // light-theme primary (contrast on white)
+val PrimaryGreen = Color(0xFF2EC685) // dark-theme primary (vivid, from logo)
+val LightGreen = Color(0xFF8EE4B3)   // logo mint highlight
 
 // Dark theme colors
 val DarkBackground = Color(0xFF121212)
@@ -19,4 +20,4 @@ val SurfaceVariantLight = Color(0xFFE0E0E0)
 
 // Other colors
 val TrackColor = Color(0xFF252528)
-val TrackWaveformColor = Color(0xFFFF5722)
+val TrackWaveformColor = Color(0xFF2EC685)

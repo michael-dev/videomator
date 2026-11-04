@@ -33,14 +33,14 @@ data class Track(
     companion object {
         /** Default colors for tracks in ARGB format */
         val DEFAULT_TRACK_COLORS = arrayOf(
-            0xFF4CAF50.toLong(),  // Green
+            0xFF2EC685.toLong(),  // Vivid green (logo)
             0xFF2196F3.toLong(),  // Blue
-            0xFFFF5722.toLong(),  // Deep Orange
-            0xFF9C27B0.toLong(),  // Purple
-            0xFFFF9800.toLong(),  // Orange
+            0xFF03A9F4.toLong(),  // Light blue (not violet)
+            0xFF00BCD4.toLong(),  // Cyan
             0xFFE91E63.toLong(),  // Pink
-            0xFF673AB7.toLong(),  // Deep Purple
-            0xFF3F51B5.toLong(),  // Indigo
+            0xFF8BC34A.toLong(),  // Lime
+            0xFF795548.toLong(),  // Brown
+            0xFF607D8B.toLong(),  // Blue Grey
         )
     }
     

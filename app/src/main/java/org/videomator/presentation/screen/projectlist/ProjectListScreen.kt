@@ -28,11 +28,13 @@ import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,7 +128,7 @@ fun ProjectListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Videomator") },
+                title = { Text("Videomator", style = MaterialTheme.typography.titleLarge) },
                 actions = {
                     IconButton(onClick = onSettingsClick) {
                         Icon(
@@ -199,11 +201,36 @@ fun ProjectListScreen(
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
-                                    placeholder = { Text("Search projects") },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.Search, contentDescription = null)
+                                    placeholder = {
+                                        Text(
+                                            "Search projects",
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
                                     },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    textStyle = MaterialTheme.typography.bodyMedium,
                                     singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        cursorColor = MaterialTheme.colorScheme.primary,
+                                        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        focusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(onClick = { sortByName = !sortByName }) {
@@ -387,7 +414,7 @@ fun ProjectListScreen(
                         Text(
                             err,
                             color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodyMedium
                         )
                     }
                 }
@@ -586,7 +613,10 @@ private fun ProjectCard(
                 
                 Spacer(modifier = Modifier.padding(8.dp))
                 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = project.name,
                         style = MaterialTheme.typography.titleMedium,
@@ -644,7 +674,7 @@ private fun ProjectCard(
                         }
                         Text(
                             text = "$trackCount tracks, $clipCount clips",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )
                     }
@@ -697,7 +727,7 @@ private fun ProjectCard(
                     val formattedDate = SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(date)
                     Text(
                         text = formattedDate,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                     )
                 }

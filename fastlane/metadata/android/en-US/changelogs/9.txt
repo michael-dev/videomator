@@ -1,0 +1,9 @@
+v0.6.4 - UI/UX coherence, icon and settings polish:
+- App icon: transparent background, dark circular outline restored, logo perfectly centered and larger (80% fill) for adaptive/legacy launchers
+- UI colors coherent with the logo: vivid green primary (#2EC685) from the logo gradient, azure (non-violet) tertiary; track/marker palettes without orange/purple; M3 color scheme fully overridden (no default purple containers in switches/chips)
+- Project list: "Search projects" field styled coherently (subtle dark container, smaller text), Video/Audio badges as theme-tinted chips, uniform spacing between sections, project name spacing matched to the metadata line
+- Settings: full project path visible (wraps, selectable) instead of truncated with "..."; link rows with open-icon (no 3-dot menu) + added Source code link to the repo; option lists in picker dialogs compact and balanced; main list spacing uniform
+- Typography aligned to the Material 3 scale (app bar titles titleLarge, item titles 16sp, secondary text 14sp)
+- "Save as..." in the More menu forks the current project into a new one
+- Export progress bar 0-100% with elapsed time and minute-rounded ETA (refresh at most once/minute)
+- Pinch-to-zoom on the timeline (ruler + lanes) without interfering with clip gestures

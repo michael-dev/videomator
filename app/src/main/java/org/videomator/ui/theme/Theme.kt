@@ -7,6 +7,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 
@@ -14,9 +15,19 @@ import androidx.compose.ui.platform.LocalView
  * Light color scheme for Videomator.
  */
 private val LightColorScheme = lightColorScheme(
-    primary = PrimaryOrange,
-    secondary = LightOrange,
-    tertiary = DarkOrange,
+    primary = DarkGreen,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFC9F2E0),
+    onPrimaryContainer = Color(0xFF0B3D2A),
+    secondary = DarkGreen,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD3F0E4),
+    onSecondaryContainer = Color(0xFF123B2E),
+    // light azure, NOT violet-indigo
+    tertiary = Color(0xFF0288D1),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFB3E5FC),
+    onTertiaryContainer = Color(0xFF01344D),
     background = LightBackground,
     surface = SurfaceLight,
     surfaceVariant = SurfaceVariantLight
@@ -26,9 +37,19 @@ private val LightColorScheme = lightColorScheme(
  * Dark color scheme for Videomator.
  */
 private val DarkColorScheme = darkColorScheme(
-    primary = PrimaryOrange,
-    secondary = LightOrange,
-    tertiary = DarkOrange,
+    primary = PrimaryGreen,
+    onPrimary = Color(0xFF06281A),
+    primaryContainer = Color(0xFF14532D),
+    onPrimaryContainer = LightGreen,
+    secondary = LightGreen,
+    onSecondary = Color(0xFF123B2E),
+    secondaryContainer = Color(0xFF1C4A3A),
+    onSecondaryContainer = Color(0xFFB9F0D4),
+    // light azure, NOT violet-indigo
+    tertiary = Color(0xFF03A9F4),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFF0B3A54),
+    onTertiaryContainer = Color(0xFFB3E5FC),
     background = DarkBackground,
     surface = SurfaceDark,
     surfaceVariant = SurfaceVariantDark

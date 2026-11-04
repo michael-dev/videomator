@@ -18,17 +18,17 @@ data class TimelineMarker(
     val id: String = UUID.randomUUID().toString(),
     val positionMs: Long = 0L,
     val name: String = "Marker",
-    val color: Long = 0xFFFFB300,
+    val color: Long = 0xFF2EC685,
 ) : Serializable {
     companion object {
         /** Flag colors cycled when adding markers. */
         val PALETTE = longArrayOf(
-            0xFFFFB300.toLong(),  // amber
+            0xFF2EC685.toLong(),  // vivid green (logo)
             0xFFE53935.toLong(),  // red
-            0xFF4CAF50.toLong(),  // green
             0xFF2196F3.toLong(),  // blue
-            0xFF9C27B0.toLong(),  // purple
-            0xFFFF9800.toLong(),  // orange
+            0xFF03A9F4.toLong(),  // light blue
+            0xFF00BCD4.toLong(),  // cyan
+            0xFF8BC34A.toLong(),  // lime
         )
     }
 }

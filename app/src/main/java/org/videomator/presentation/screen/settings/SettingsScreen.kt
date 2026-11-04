@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -20,7 +21,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -147,7 +150,7 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings") },
+                title = { Text("Settings", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(
@@ -299,7 +302,7 @@ private fun SettingsContent(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Appearance Section
         SettingsSection(title = "Appearance") {
@@ -367,10 +370,26 @@ private fun SettingsContent(
 
         // Storage Section
         SettingsSection(title = "Storage") {
-            InfoItem(
-                title = "Projects Directory",
-                value = settings.projectsDirectory ?: "Not set"
-            )
+            // Full path on its own line (wraps, selectable to copy) — a single
+            // ellipsized line would hide most of a long app-specific path.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Projects Directory",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                SelectionContainer {
+                    Text(
+                        text = settings.projectsDirectory ?: "Not set",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                    )
+                }
+            }
             SettingItem(
                 title = "Clear cache",
                 value = "",
@@ -397,24 +416,29 @@ private fun SettingsContent(
             )
         }
 
-        // Links & Support Section (website, donations, contact)
+        // Links & Support Section (website, source repo, donations, contact)
         SettingsSection(title = "Links & Support") {
-            SettingItem(
+            LinkItem(
                 title = "Website",
                 value = "naxod.com/videomator/",
                 onClick = { onOpenLink("https://naxod.com/videomator/") }
             )
-            SettingItem(
+            LinkItem(
+                title = "Source code",
+                value = "git.naxod.com/luca/videomator",
+                onClick = { onOpenLink("https://git.naxod.com/luca/videomator") }
+            )
+            LinkItem(
                 title = "Donate — Liberapay",
                 value = "liberapay.com/Naxod",
                 onClick = { onOpenLink("https://liberapay.com/Naxod/") }
             )
-            SettingItem(
+            LinkItem(
                 title = "Donate — Ko-fi",
                 value = "ko-fi.com/naxod",
                 onClick = { onOpenLink("https://ko-fi.com/naxod") }
             )
-            SettingItem(
+            LinkItem(
                 title = "Contact",
                 value = "lab@naxod.com",
                 onClick = { onOpenLink("mailto:lab@naxod.com") }
@@ -450,7 +474,7 @@ private fun SettingsSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 content()
             }
@@ -471,21 +495,22 @@ private fun SettingItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .clickable { onClick() }
-            .padding(12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall
+                style = MaterialTheme.typography.titleMedium
             )
 
             subtitle?.let {
                 Text(
                     text = it,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
             }
@@ -512,6 +537,46 @@ private fun SettingItem(
 }
 
 /**
+ * A link row: title + URL and an "open in new" trailing icon (no overflow
+ * menu — links are not settings to edit).
+ */
+@Composable
+private fun LinkItem(
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            Icons.Filled.OpenInNew,
+            contentDescription = "Open link",
+            tint = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
+/**
  * A setting item with a switch.
  */
 @Composable
@@ -524,21 +589,22 @@ private fun SwitchSettingItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall
+                style = MaterialTheme.typography.titleMedium
             )
 
             subtitle?.let {
                 Text(
                     text = it,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
             }
@@ -562,13 +628,14 @@ private fun InfoItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(12.dp),
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall
+            style = MaterialTheme.typography.titleMedium
         )
 
         Text(
@@ -631,7 +698,7 @@ private fun ThemePickerDialog(
     onValueSelected: (Int) -> Unit,
 ) {
     val options = listOf(
-        AppSettingsRepository.THEME_SYSTEM to "System (follows the device)",
+        AppSettingsRepository.THEME_SYSTEM to "System",
         AppSettingsRepository.THEME_DARK to "Dark",
         AppSettingsRepository.THEME_LIGHT to "Light",
     )
@@ -653,9 +720,10 @@ private fun ThemePickerDialog(
                     ) {
                         RadioButton(
                             selected = mode == currentValue,
-                            onClick = { onValueSelected(mode) }
+                            onClick = { onValueSelected(mode) },
+                            modifier = Modifier.size(32.dp)
                         )
-                        Spacer(modifier = Modifier.padding(8.dp))
+                        Spacer(modifier = Modifier.padding(4.dp))
                         Text(label)
                     }
                 }
@@ -704,9 +772,10 @@ private fun SampleRatePickerDialog(
                     ) {
                         RadioButton(
                             selected = sampleRate == currentValue,
-                            onClick = { onValueSelected(sampleRate) }
+                            onClick = { onValueSelected(sampleRate) },
+                            modifier = Modifier.size(32.dp)
                         )
-                        Spacer(modifier = Modifier.padding(8.dp))
+                        Spacer(modifier = Modifier.padding(4.dp))
                         Text("$sampleRate Hz")
                     }
                 }
@@ -752,9 +821,10 @@ private fun BitDepthPickerDialog(
                     ) {
                         RadioButton(
                             selected = bitDepth == currentValue,
-                            onClick = { onValueSelected(bitDepth) }
+                            onClick = { onValueSelected(bitDepth) },
+                            modifier = Modifier.size(32.dp)
                         )
-                        Spacer(modifier = Modifier.padding(8.dp))
+                        Spacer(modifier = Modifier.padding(4.dp))
                         Text("$bitDepth-bit")
                     }
                 }
@@ -806,7 +876,8 @@ private fun ChannelsPickerDialog(
                     ) {
                         RadioButton(
                             selected = channels == currentValue,
-                            onClick = { onValueSelected(channels) }
+                            onClick = { onValueSelected(channels) },
+                            modifier = Modifier.size(32.dp)
                         )
                         Spacer(modifier = Modifier.padding(8.dp))
                         Text(channelLabel)

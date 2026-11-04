@@ -770,7 +770,7 @@ private fun VideoTrackHeader(
                 Text(
                     "PiP",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFB39DDB),
+                    color = Color(0xFF2196F3),
                     modifier = Modifier.align(Alignment.CenterVertically)
                 )
             }
@@ -851,7 +851,7 @@ private fun VideoTrackLane(
                     .offset(x = (dropPointMs * dpPerMs).dp)
                     .width(2.dp)
                     .height(height)
-                    .background(Color(0xFFFFB300))
+                    .background(Color(0xFF2EC685))
             )
         }
 

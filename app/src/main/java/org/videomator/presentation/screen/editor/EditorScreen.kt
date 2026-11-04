@@ -571,7 +571,7 @@ fun EditorScreen(
                             Column {
                                 Text(
                                     project.name,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleLarge,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -916,7 +916,7 @@ fun EditorScreen(
                             } else {
                                 "Trascorsi ${formatTimeMs(elapsedMs)}"
                             },
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
@@ -1673,7 +1673,7 @@ internal fun RulerCanvas(
 
             val paint = android.graphics.Paint().apply {
                 color = android.graphics.Color.WHITE
-                textSize = 10f * density.density
+                textSize = 11f * density.density
                 isAntiAlias = true
             }
             var t = 0L
@@ -1699,7 +1699,7 @@ internal fun RulerCanvas(
             // Range selection highlight
             rangeSel?.let { (a, b) ->
                 drawRect(
-                    color = Color(0x66FFB300),
+                    color = Color(0x662EC685),
                     topLeft = Offset(minOf(a, b), 0f),
                     size = androidx.compose.ui.geometry.Size(kotlin.math.abs(b - a), size.height),
                 )
@@ -1766,7 +1766,7 @@ internal fun PlayheadLine(
             .offset(x = (playheadMs * pxPerMs / density.density).dp)
             .width(2.dp)
             .height(height)
-            .background(Color(0xFFFF5252))
+            .background(Color(0xFF2EC685))
     )
 }
 
@@ -1821,7 +1821,7 @@ internal fun TrackHeader(
             HeaderButton(
                 text = "S",
                 active = track.isSolo,
-                color = Color(0xFFFFB300),
+                color = Color(0xFF2EC685),
                 onClick = onToggleSolo
             )
             Text(
@@ -1987,7 +1987,7 @@ internal fun TrackLane(
                     .offset(x = (dropPointMs * dpPerMs).dp)
                     .width(2.dp)
                     .height(height)
-                    .background(Color(0xFFFFB300))
+                    .background(Color(0xFF2EC685))
             )
         }
 
