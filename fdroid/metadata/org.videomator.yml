@@ -16,22 +16,9 @@ AutoName: Videomator
 
 RepoType: git
 Repo: https://git.naxod.com/luca/videomator.git
+Binaries: https://git.naxod.com/luca/videomator/releases/download/v%v/videomator-%v.apk
 
 Builds:
-  - versionName: 0.6.4
-    versionCode: 9
-    commit: 5f37aa35ff335ab2a45a523240f8ac247ef13546
-    timeout: 7200
-    subdir: app
-    gradle:
-      - yes
-  - versionName: 0.6.3
-    versionCode: 8
-    commit: 52636f92b5f1f9509027f38bda522b8748911cb5
-    timeout: 7200
-    subdir: app
-    gradle:
-      - yes
   - versionName: 0.6.1
     versionCode: 6
     commit: 6e04ed64316682dae63a2fcf0225add1e5b25335
@@ -39,6 +26,24 @@ Builds:
     subdir: app
     gradle:
       - yes
+
+  - versionName: 0.6.3
+    versionCode: 8
+    commit: 52636f92b5f1f9509027f38bda522b8748911cb5
+    timeout: 7200
+    subdir: app
+    gradle:
+      - yes
+
+  - versionName: 0.6.4
+    versionCode: 9
+    commit: 5f37aa35ff335ab2a45a523240f8ac247ef13546
+    timeout: 7200
+    subdir: app
+    gradle:
+      - yes
+
+AllowedAPKSigningKeys: dc7246e4813002b3129ae617617a59e662ab34c3716c6f1cdc59946f09cbc214
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags v[0-9]+\.[0-9]+\.[0-9]+$

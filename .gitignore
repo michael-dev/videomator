@@ -196,3 +196,6 @@ __pycache__/
 # Test artifacts (never commit)
 VID-*.mp4
 audio-test.wav
+
+# Signing keys — never commit these (pattern Kompact)
+keys/
