@@ -2,7 +2,6 @@ package org.videomator.data.repository
 
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
-import com.google.gson.reflect.TypeToken
 import org.videomator.domain.model.audio.Project
 import org.videomator.domain.model.audio.ProjectInfo
 import java.io.File
@@ -115,11 +114,12 @@ class ProjectFileStore(
         val json = FileReader(file).use { reader ->
             reader.readText()
         }
-        val type = object : TypeToken<Project>() {}.type
-        // The explicit <Project> type argument is required: without it
-        // Kotlin infers `Void` for Gson's Java generic and crashes at
-        // runtime with a ClassCastException.
-        return gson.fromJson<Project>(json, type)
+        // Use Project::class.java instead of an anonymous TypeToken<Project>:
+        // R8 strips the generic Signature of the anonymous subclass in release
+        // builds, and Gson then throws "TypeToken must be created with a type
+        // argument" — silently skipping every project file (empty home list,
+        // "Project not found" right after creating a project).
+        return gson.fromJson(json, Project::class.java)
             ?: throw java.io.IOException("Failed to parse project file")
     }
 

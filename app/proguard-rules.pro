@@ -12,5 +12,10 @@
 -keep class org.videomator.domain.model.** { *; }
 -keep class org.videomator.data.repository.ProjectFileStore { *; }
 
+# Gson: preserve generic signatures, otherwise TypeToken-based lookups fail
+# in release builds with "TypeToken must be created with a type argument"
+-keepattributes Signature
+-keep class com.google.gson.reflect.TypeToken { *; }
+
 # Kotlin coroutines metadata
 -keep class kotlin.coroutines.** { *; }

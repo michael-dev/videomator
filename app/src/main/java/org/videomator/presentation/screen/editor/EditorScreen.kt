@@ -43,7 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CallMerge
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
@@ -60,6 +59,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Redo
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
@@ -601,7 +601,7 @@ fun EditorScreen(
                                     infoMessage = if (path != null) "Project saved" else "Save failed"
                                 }
                             }) {
-                                Icon(Icons.Filled.Check, contentDescription = "Save project")
+                                Icon(Icons.Filled.Save, contentDescription = "Save project")
                             }
                             IconButton(onClick = { showExportDialog = true }) {
                                 Icon(Icons.Filled.Upload, contentDescription = "Export")
