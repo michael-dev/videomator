@@ -325,6 +325,49 @@ data class VideoClip(
         /** Normalized overlay position limits. */
         const val MIN_POS = 0f
         const val MAX_POS = 1f
+
+        /**
+         * Merges [clips] into a single clip **without re-encoding**, when they
+         * are contiguous segments of the same source file with identical
+         * visual/audio settings — the typical result of one or more splits,
+         * which should merge back instantly and losslessly (no MediaCodec
+         * render pass).
+         *
+         * Returns null when a real render is required (different sources, a
+         * gap on the timeline or in the source, differing effects, or inner
+         * fades that would change the output).
+         */
+        fun losslessMergeOrNull(clips: List<VideoClip>): VideoClip? {
+            if (clips.size < 2) return null
+            val sorted = clips.sortedBy { it.timelineStartMs }
+            val first = sorted.first()
+            for (i in 1 until sorted.size) {
+                val a = sorted[i - 1]
+                val b = sorted[i]
+                if (a.uri != b.uri) return null
+                if (a.timelineEndMs != b.timelineStartMs) return null
+                val aSrcEnd = if (a.endTrimMs > a.startTrimMs) a.endTrimMs else a.durationMs
+                if (aSrcEnd != b.startTrimMs) return null
+                if (a.speed != b.speed || a.volume != b.volume ||
+                    a.rotation != b.rotation ||
+                    a.flipHorizontal != b.flipHorizontal || a.flipVertical != b.flipVertical ||
+                    a.cropX != b.cropX || a.cropY != b.cropY ||
+                    a.cropW != b.cropW || a.cropH != b.cropH ||
+                    a.brightness != b.brightness || a.contrast != b.contrast ||
+                    a.saturation != b.saturation || a.opacity != b.opacity ||
+                    a.overlayScale != b.overlayScale || a.posX != b.posX || a.posY != b.posY
+                ) return null
+                // Inner fades would apply at the merge boundary: not lossless
+                if (a.fadeOutMs != 0L || b.fadeInMs != 0L) return null
+            }
+            val last = sorted.last()
+            val lastSrcEnd = if (last.endTrimMs > last.startTrimMs) last.endTrimMs else last.durationMs
+            return first.copy(
+                id = UUID.randomUUID().toString(),
+                endTrimMs = lastSrcEnd,
+                fadeOutMs = last.fadeOutMs,
+            )
+        }
     }
 }
 

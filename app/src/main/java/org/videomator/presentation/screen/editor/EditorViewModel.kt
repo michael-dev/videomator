@@ -1086,6 +1086,22 @@ class EditorViewModel(
 
         val track = project.tracks.find { t -> t.clips.count { ids.contains(it.id) } >= 2 } ?: return
         val clips = track.clips.filter { ids.contains(it.id) }.sortedBy { it.timelineStartMs }
+
+        // Fast path: contiguous same-source clips with identical settings (the
+        // usual result of one or more splits) merge instantly at the model
+        // level — no render, no new file.
+        TrackClip.losslessMergeOrNull(clips)?.let { mergedClip ->
+            val updated = project.updateTrack(track.id) { t ->
+                t.copy(
+                    clips = (t.clips.filterNot { ids.contains(it.id) } + mergedClip).toMutableList(),
+                )
+            }
+            publish(updated)
+            prepareProjectAsync(updated)
+            _selectedClipIds.value = setOf(mergedClip.id)
+            return
+        }
+
         val fromMs = clips.first().timelineStartMs
         val toMs = clips.maxOf { it.timelineEndMs }
 
@@ -1949,6 +1965,22 @@ class EditorViewModel(
         val track = project.videoTracks.find { t -> t.clips.count { ids.contains(it.id) } >= 2 }
             ?: return
         val clips = track.clips.filter { ids.contains(it.id) }.sortedBy { it.timelineStartMs }
+
+        // Fast path: contiguous same-source clips with identical settings (the
+        // usual result of one or more splits) merge instantly at the model
+        // level — no MediaCodec re-encode of the whole range.
+        VideoClip.losslessMergeOrNull(clips)?.let { mergedClip ->
+            val updated = project.updateVideoTrack(track.id) { t ->
+                t.copy(
+                    clips = (t.clips.filterNot { ids.contains(it.id) } + mergedClip).toMutableList(),
+                )
+            }
+            publish(updated)
+            prepareProjectAsync(updated)
+            _selectedVideoClipIds.value = setOf(mergedClip.id)
+            return
+        }
+
         val fromMs = clips.first().timelineStartMs
         val toMs = clips.maxOf { it.timelineEndMs }
 
