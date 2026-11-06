@@ -1,1 +1,1 @@
-Open-source multi-track audio and video editor for Android
+Open-source multi-track video and audio editor

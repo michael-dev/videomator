@@ -4,7 +4,7 @@
   <img src="videomator-icon.png" alt="Videomator Icon" width="160"/>
 </p>
 
-<p align="center"><em>Open-source multi-track audio &amp; video editor for Android</em></p>
+<p align="center"><em>Open-source multi-track video &amp; audio editor for Android</em></p>
 
 <p align="center">
   <a href="https://f-droid.org/en/packages/org.videomator/">
@@ -14,11 +14,11 @@
 
 ## About
 
-Videomator is a free, open-source multi-track audio and video editor for Android, built with Kotlin and Jetpack Compose (Clean Architecture). All processing happens on-device using only Android platform codecs (MediaExtractor / MediaCodec / MediaMuxer / AudioTrack) — no native libraries, no network, no accounts.
+Videomator is a free, open-source multi-track video and audio editor for Android, built with Kotlin and Jetpack Compose (Clean Architecture). All processing happens on-device using only Android platform codecs (MediaExtractor / MediaCodec / MediaMuxer / AudioTrack) — no native libraries, no network, no accounts.
 
 ## Features
 
-- Multi-track timeline: audio tracks plus video tracks with picture-in-picture overlays
+- Multi-track timeline: video tracks with picture-in-picture overlays plus audio tracks
 - Non-destructive editing: trim, split, merge, duplicate, ripple delete; undo/redo
 - Real-time playback of the whole mix, with live parameter changes while playing
 - Clip effects: volume, pitch, speed, fades, one-tap presets; video rotate / flip / crop / brightness / contrast / saturation
@@ -63,7 +63,7 @@ AGPL-3.0-only — see [LICENSE](LICENSE). Third-party dependencies (AndroidX, Je
 
 ```yaml
 Name: Videomator
-Summary: Open-source multi-track audio and video editor
+Summary: Open-source multi-track video and audio editor
 License: AGPL-3.0-only
 AuthorName: Naxod Lab
 AuthorEmail: lab@naxod.com

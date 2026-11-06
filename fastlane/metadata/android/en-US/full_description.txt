@@ -1,7 +1,7 @@
-Videomator is a free and open-source multi-track audio and video editor for Android, in the style of Vegas Pro / CapCut.
+Videomator is a free and open-source multi-track video and audio editor for Android, in the style of Vegas Pro / CapCut.
 
 Features:
-- Multi-track timeline (audio tracks + video tracks with picture-in-picture overlays)
+- Multi-track timeline (video tracks with picture-in-picture overlays + audio tracks)
 - Non-destructive editing: trim with finger handles, split, merge (real render), duplicate, ripple delete
 - Real-time playback of the whole mix on a single clock (AudioTrack), with live edits during playback
 - Clip effects: volume, pitch (semitones, duration preserved), speed, fade in/out, presets
@@ -12,7 +12,7 @@ Features:
 - Export: MP4 (H.264 + AAC) via the platform MediaCodec pipeline, or WAV / M4A audio mixdown
 - Projects saved as portable JSON, with autosave
 
-No accounts, no network, no proprietary code: audio and video are processed entirely with the platform codecs (MediaExtractor / MediaCodec / MediaMuxer / AudioTrack / AudioRecord). All dependencies are free software (AndroidX, Kotlin coroutines, Gson).
+No accounts, no network, no proprietary code: video and audio are processed entirely with the platform codecs (MediaExtractor / MediaCodec / MediaMuxer / AudioTrack / AudioRecord). All dependencies are free software (AndroidX, Kotlin coroutines, Gson).
 
 License: AGPL-3.0-only.
 Source code: https://git.naxod.com/luca/videomator
