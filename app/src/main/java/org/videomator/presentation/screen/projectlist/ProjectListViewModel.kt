@@ -115,6 +115,32 @@ class ProjectListViewModel(
     }
 
     /**
+     * Deletes several projects at once (multi-selection in the list), then
+     * refreshes the list a single time.
+     *
+     * @param projectInfos Projects to delete
+     * @return Result indicating success or the first failure
+     */
+    suspend fun deleteProjects(projectInfos: List<ProjectInfo>): Result<Unit> {
+        return try {
+            for (info in projectInfos) {
+                val deleteResult = projectRepository.deleteProject(info.id)
+                if (deleteResult.isError) {
+                    loadProjects()
+                    return Result.error(
+                        deleteResult.errorOrNull()
+                            ?: MediaError.Unknown(Exception("Failed to delete project"))
+                    )
+                }
+            }
+            loadProjects()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.error(MediaError.Unknown(e))
+        }
+    }
+
+    /**
      * Renames a project, keeping its id and file (the JSON is overwritten
      * in place because the loaded project carries its filePath).
      *

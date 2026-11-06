@@ -6,6 +6,8 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -112,6 +117,9 @@ fun ProjectListScreen(
     var newProjectName by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
     var createError by remember { mutableStateOf<String?>(null) }
+    // Multi-selection (long-press a card to enter selection mode)
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     
     // Load projects on startup
     LaunchedEffect(Unit) {
@@ -130,6 +138,18 @@ fun ProjectListScreen(
             TopAppBar(
                 title = { Text("Videomator", style = MaterialTheme.typography.titleLarge) },
                 actions = {
+                    if (selectedIds.isNotEmpty()) {
+                        IconButton(onClick = { selectedIds = emptySet() }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear selection")
+                        }
+                        IconButton(onClick = { showDeleteSelectedDialog = true }) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = "Delete selected projects",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                     IconButton(onClick = onSettingsClick) {
                         Icon(
                             Icons.Filled.Settings,
@@ -261,7 +281,23 @@ fun ProjectListScreen(
                                 Box(modifier = Modifier.weight(1f)) {
                                     ProjectListContent(
                                         projects = projects,
-                                        onProjectClick = onProjectClick,
+                                        selectedIds = selectedIds,
+                                        onProjectClick = { project ->
+                                            // In selection mode a tap toggles the
+                                            // selection instead of opening the project
+                                            if (selectedIds.isNotEmpty()) {
+                                                selectedIds = if (project.id in selectedIds) {
+                                                    selectedIds - project.id
+                                                } else {
+                                                    selectedIds + project.id
+                                                }
+                                            } else {
+                                                onProjectClick(project)
+                                            }
+                                        },
+                                        onProjectLongClick = { project ->
+                                            selectedIds = selectedIds + project.id
+                                        },
                                         onProjectDeleteClick = { project ->
                                             projectToDelete = project
                                         },
@@ -337,6 +373,58 @@ fun ProjectListScreen(
         )
     }
     
+    // Delete selected (multi-selection) confirmation dialog
+    if (showDeleteSelectedDialog) {
+        val targets = (uiState as? ProjectListUiState.Loaded)
+            ?.projects?.filter { selectedIds.contains(it.id) } ?: emptyList()
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectedDialog = false },
+            title = {
+                Text(
+                    if (targets.size == 1) "Delete Project" else "Delete ${targets.size} Projects"
+                )
+            },
+            text = {
+                Text(
+                    "Are you sure you want to delete ${targets.size} project" +
+                        (if (targets.size == 1) "" else "s") +
+                        "? This action cannot be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteSelectedDialog = false
+                        val toDelete = targets
+                        selectedIds = emptySet()
+                        coroutineScope.launch {
+                            val result = viewModel.deleteProjects(toDelete)
+                            if (result.isError) {
+                                Toast.makeText(
+                                    context,
+                                    result.errorOrNull()?.userMessage()
+                                        ?: "Failed to delete projects",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                Button(onClick = { showDeleteSelectedDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     // Rename Project Dialog
     projectToRename?.let { project ->
         AlertDialog(
@@ -463,7 +551,9 @@ fun ProjectListScreen(
 @Composable
 private fun ProjectListContent(
     projects: List<org.videomator.domain.model.audio.ProjectInfo>,
+    selectedIds: Set<String>,
     onProjectClick: (org.videomator.domain.model.audio.ProjectInfo) -> Unit,
+    onProjectLongClick: (org.videomator.domain.model.audio.ProjectInfo) -> Unit,
     onProjectDeleteClick: (org.videomator.domain.model.audio.ProjectInfo) -> Unit,
     onProjectRenameClick: (org.videomator.domain.model.audio.ProjectInfo) -> Unit,
     onProjectDuplicateClick: (org.videomator.domain.model.audio.ProjectInfo) -> Unit,
@@ -471,12 +561,18 @@ private fun ProjectListContent(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)
+        // Top padding 0: the search row above already has 8.dp vertical
+        // padding, so the gap header->search equals search->list (8.dp).
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 16.dp, end = 16.dp, top = 0.dp, bottom = 16.dp,
+        )
     ) {
         items(projects, key = { it.id }) { project ->
             ProjectCard(
                 project = project,
+                isSelected = project.id in selectedIds,
                 onClick = { onProjectClick(project) },
+                onLongClick = { onProjectLongClick(project) },
                 onDeleteClick = { onProjectDeleteClick(project) },
                 onRenameClick = { onProjectRenameClick(project) },
                 onDuplicateClick = { onProjectDuplicateClick(project) }
@@ -546,24 +642,37 @@ private fun ErrorView(
 /**
  * A card displaying a project.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ProjectCard(
     project: org.videomator.domain.model.audio.ProjectInfo,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onRenameClick: () -> Unit,
     onDuplicateClick: () -> Unit,
 ) {
     Card(
-        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() },
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         shape = MaterialTheme.shapes.medium,
         colors = androidx.compose.material3.CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface,
-        )
+        ),
+        // Selection = outline only (Material 3 style), no fill: the card keeps
+        // its surface color and gets a primary border plus a check icon.
+        border = if (isSelected) {
+            androidx.compose.foundation.BorderStroke(
+                2.dp, MaterialTheme.colorScheme.primary,
+            )
+        } else {
+            null
+        }
     ) {
         Column(
             modifier = Modifier
@@ -680,9 +789,20 @@ private fun ProjectCard(
                     }
                 }
                 
-                // Actions menu: rename / duplicate / delete
+                // Actions menu: rename / duplicate / delete (hidden while the
+                // card is part of a multi-selection, which shows a check)
                 var menuExpanded by remember { mutableStateOf(false) }
                 Box {
+                    if (isSelected) {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = "Selected",
+                            modifier = Modifier
+                                .size(40.dp)
+                                .padding(8.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
                     IconButton(
                         onClick = { menuExpanded = true },
                         modifier = Modifier.size(40.dp)
@@ -710,6 +830,7 @@ private fun ProjectCard(
                             },
                             onClick = { menuExpanded = false; onDeleteClick() }
                         )
+                    }
                     }
                 }
             }
