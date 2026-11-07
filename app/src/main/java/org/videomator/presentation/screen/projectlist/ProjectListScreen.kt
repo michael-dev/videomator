@@ -703,6 +703,9 @@ private fun ProjectCard(
                         modifier = Modifier.size(40.dp)
                     )
                 } else {
+                    // Placeholder: audio projects get the waveform icon (same
+                    // as the badge), video projects the camera icon while the
+                    // first-frame thumbnail is not ready yet
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -713,7 +716,7 @@ private fun ProjectCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            Icons.Filled.MoreVert,
+                            if (project.hasVideo) Icons.Filled.Videocam else Icons.Filled.GraphicEq,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )
