@@ -360,15 +360,14 @@ class EditorViewModel(
     /**
      * Decodes all clips (and pitch buffers) in the background so that
      * playback starts without delay. Video clips are decoded too: their
-     * soundtracks are mixed by the same engine.
+     * soundtracks are mixed by the same engine — via the linked audio layer
+     * when the video has one (see [Project.allAudibleClips]).
      */
     private fun prepareProjectAsync(project: Project) {
         prepareJob?.cancel()
         prepareJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                pcmCache.prepareProject(
-                    project.allClips + project.allVideoClips.map { it.asAudioClip() },
-                )
+                pcmCache.prepareProject(project.allAudibleClips)
             } catch (e: Exception) {
                 Log.e(TAG, "Error preparing clips", e)
             }
@@ -583,7 +582,8 @@ class EditorViewModel(
     /** Selects every clip (audio + video) intersecting the timeline range. */
     fun selectClipsInRange(startMs: Long, endMs: Long) {
         val project = currentProject ?: return
-        val ids = project.clipsInRange(startMs, endMs)
+        // Range selection also pulls in the linked halves of any pair
+        val ids = project.expandIdsWithLinks(project.clipsInRange(startMs, endMs))
         // A range selection replaces any pending drop point, like a clip tap
         _selectedDropPoint.value = null
         _selectedVideoDropPoint.value = null
@@ -892,37 +892,17 @@ class EditorViewModel(
     /** Moves a clip on the timeline (no overlaps allowed in the track). */
     fun moveClip(trackId: Int, clipId: String, offsetMs: Long) {
         val project = currentProject ?: return
-        val updated = project.updateTrack(trackId) { track ->
-            track.copy(
-                clips = track.clips.map {
-                    if (it.id == clipId) it.copy(offsetMs = offsetMs.coerceAtLeast(0)) else it
-                }.toMutableList()
-            )
-        }
-        publish(updated.resolvingOverlapsIn(trackId))
+        publish(project.moveAudioClipLinked(trackId, trackId, clipId, offsetMs))
     }
 
     /**
      * Moves a clip from one track to another (drag & drop between layers).
+     * When the clip is the audio layer of a linked video clip, the video moves
+     * too, to the video layer paired with the target audio layer.
      */
     fun moveClipToTrack(fromTrackId: Int, toTrackId: Int, clipId: String, newOffsetMs: Long) {
         val project = currentProject ?: return
-        if (fromTrackId == toTrackId) {
-            moveClip(fromTrackId, clipId, newOffsetMs)
-            return
-        }
-        val fromTrack = project.findTrack(fromTrackId) ?: return
-        val clip = fromTrack.clips.find { it.id == clipId } ?: return
-        if (project.findTrack(toTrackId) == null) return
-
-        val updated = project.updateTrack(fromTrackId) { t ->
-            t.copy(clips = t.clips.filterNot { it.id == clipId }.toMutableList())
-        }
-        val moved = clip.copy(offsetMs = newOffsetMs.coerceAtLeast(0))
-        val finalProject = updated.updateTrack(toTrackId) { t ->
-            t.copy(clips = (t.clips + moved).toMutableList())
-        }
-        publish(finalProject.resolvingOverlapsIn(toTrackId))
+        publish(project.moveAudioClipLinked(fromTrackId, toTrackId, clipId, newOffsetMs))
         _selectedClipIds.value = setOf(clipId)
     }
 
@@ -951,23 +931,28 @@ class EditorViewModel(
      */
     fun splitClip(trackId: Int, clipId: String, atTimelineMs: Long) {
         val project = currentProject ?: return
-        val (updated, leftId) = project.splitAudioClipAt(trackId, clipId, atTimelineMs)
+        val (updated, leftId) = project.splitAudioClipLinked(trackId, clipId, atTimelineMs)
         if (updated === project) return
         publish(updated)
         _selectedClipIds.value = setOf(leftId)
     }
 
     /**
-     * Pure split of one audio clip: returns the updated project and the id of
-     * the left part (unchanged project + empty id when the split is invalid).
+     * Pure split of one audio clip: returns the updated project plus the ids
+     * of the left and right parts (unchanged project + empty ids when the
+     * split is invalid).
      */
-    private fun Project.splitAudioClipAt(trackId: Int, clipId: String, atTimelineMs: Long): Pair<Project, String> {
-        val track = findTrack(trackId) ?: return this to ""
-        val clip = track.clips.find { it.id == clipId } ?: return this to ""
+    private fun Project.splitAudioClipAt(
+        trackId: Int,
+        clipId: String,
+        atTimelineMs: Long,
+    ): Triple<Project, String, String> {
+        val track = findTrack(trackId) ?: return Triple(this, "", "")
+        val clip = track.clips.find { it.id == clipId } ?: return Triple(this, "", "")
 
         val clipStart = clip.timelineStartMs
         val clipEnd = clip.timelineEndMs
-        if (clipEnd - clipStart < 2 * TrackClip.MIN_VISIBLE_MS) return this to ""
+        if (clipEnd - clipStart < 2 * TrackClip.MIN_VISIBLE_MS) return Triple(this, "", "")
         val split = atTimelineMs.coerceIn(clipStart + TrackClip.MIN_VISIBLE_MS, clipEnd - TrackClip.MIN_VISIBLE_MS)
 
         val relMs = split - clipStart
@@ -985,33 +970,69 @@ class EditorViewModel(
             if (c.id == clipId) listOf(left, right) else listOf(c)
         }.toMutableList()
 
-        return updateTrack(trackId) { it.copy(clips = newClips) } to left.id
+        return Triple(updateTrack(trackId) { it.copy(clips = newClips) }, left.id, right.id)
+    }
+
+    /**
+     * Split of one audio clip that also splits the linked video clip (when
+     * the clip is an audio layer of a video): the two new pairs are re-linked
+     * (left-left, right-right).
+     */
+    private fun Project.splitAudioClipLinked(
+        trackId: Int,
+        clipId: String,
+        atTimelineMs: Long,
+    ): Triple<Project, String, String> {
+        val (afterAudio, leftId, rightId) = splitAudioClipAt(trackId, clipId, atTimelineMs)
+        if (afterAudio === this) return Triple(this, "", "")
+        val videoClipId = findClip(clipId)?.second?.linkedVideoClipId ?: return Triple(afterAudio, leftId, rightId)
+        val (videoTrack, _) = findVideoClip(videoClipId) ?: return Triple(afterAudio, leftId, rightId)
+        val (afterBoth, _, videoRightId) = afterAudio.splitVideoClipAt(videoTrack.id, videoClipId, atTimelineMs)
+        if (afterBoth === afterAudio) return Triple(afterAudio, leftId, rightId)
+        // The right audio piece must point at the right video piece
+        val relinked = afterBoth.updateTrack(trackId) { t ->
+            t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id == rightId) c.copy(linkedVideoClipId = videoRightId) else c
+                }.toMutableList(),
+            )
+        }
+        return Triple(relinked, leftId, rightId)
     }
 
     /**
      * Splits **every** clip (all audio and video tracks) that spans the
-     * playhead, in a single undoable edit.
+     * playhead, in a single undoable edit. Linked A/V pairs are split once,
+     * as a unit.
      */
     fun splitAllAtPlayhead() {
         val project = currentProject ?: return
         val playhead = mixer.positionMs.value
         var updated = project
-        for (track in project.tracks) {
-            for (clip in track.clips.toList()) {
-                if (playhead > clip.timelineStartMs + TrackClip.MIN_VISIBLE_MS &&
-                    playhead < clip.timelineEndMs - TrackClip.MIN_VISIBLE_MS
-                ) {
-                    updated = updated.splitAudioClipAt(track.id, clip.id, playhead).first
-                }
-            }
+        val audioJobs = project.tracks.flatMap { t ->
+            t.clips.filter {
+                playhead > it.timelineStartMs + TrackClip.MIN_VISIBLE_MS &&
+                    playhead < it.timelineEndMs - TrackClip.MIN_VISIBLE_MS
+            }.map { t.id to it.id }
         }
-        for (track in project.videoTracks) {
-            for (clip in track.clips.toList()) {
-                if (playhead > clip.timelineStartMs + VideoClip.MIN_VISIBLE_MS &&
-                    playhead < clip.timelineEndMs - VideoClip.MIN_VISIBLE_MS
-                ) {
-                    updated = updated.splitVideoClipAt(track.id, clip.id, playhead).first
-                }
+        val videoJobs = project.videoTracks.flatMap { t ->
+            t.clips.filter {
+                playhead > it.timelineStartMs + VideoClip.MIN_VISIBLE_MS &&
+                    playhead < it.timelineEndMs - VideoClip.MIN_VISIBLE_MS
+            }.map { t.id to it.id }
+        }
+        for ((trackId, clipId) in audioJobs) {
+            updated = updated.splitAudioClipLinked(trackId, clipId, playhead).first
+        }
+        for ((trackId, clipId) in videoJobs) {
+            // Skip videos already split as the linked counterpart of an audio
+            // clip above (their left piece ends exactly at the playhead now)
+            val current = updated.findVideoClip(clipId)?.second
+            if (current != null &&
+                playhead > current.timelineStartMs + VideoClip.MIN_VISIBLE_MS &&
+                playhead < current.timelineEndMs - VideoClip.MIN_VISIBLE_MS
+            ) {
+                updated = updated.splitVideoClipLinked(trackId, clipId, playhead).first
             }
         }
         if (updated !== project) publish(updated)
@@ -1043,14 +1064,20 @@ class EditorViewModel(
      */
     fun deleteSelectedClips(closeGaps: Boolean = false) {
         val project = currentProject ?: return
-        val ids = _selectedClipIds.value
+        var ids = _selectedClipIds.value
         if (ids.isEmpty()) return
+        // Deleting one half of a linked pair deletes the other half too
+        ids = project.expandIdsWithLinks(ids)
         var updated = project
         for (track in project.tracks) {
             updated = updated.updateTrack(track.id) { it.removeClips(ids, closeGaps) }
         }
+        for (track in project.videoTracks) {
+            updated = updated.updateVideoTrack(track.id) { it.removeClips(ids, closeGaps) }
+        }
         publish(updated)
         _selectedClipIds.value = emptySet()
+        _selectedVideoClipIds.value = _selectedVideoClipIds.value - ids
     }
 
     /** Duplicates the selected clips, placing copies right after the originals. */
@@ -1060,15 +1087,40 @@ class EditorViewModel(
         if (ids.isEmpty()) return
         var updated = project
         val newIds = mutableSetOf<String>()
+        // old audio clip id -> new copy id, for re-linking the video halves
+        val newAudioIds = mutableMapOf<String, String>()
         for (track in project.tracks) {
             val duplicates = track.clips.filter { ids.contains(it.id) }.map {
                 val copy = it.copy(id = UUID.randomUUID().toString(), offsetMs = it.timelineEndMs)
                 newIds.add(copy.id)
+                newAudioIds[it.id] = copy.id
                 copy
             }
             if (duplicates.isNotEmpty()) {
                 updated = updated.updateTrack(track.id) { t ->
                     t.copy(clips = (t.clips + duplicates).toMutableList())
+                }
+            }
+        }
+        // Duplicate the linked video clips of the duplicated audio layers
+        for ((oldAudioId, newAudioId) in newAudioIds) {
+            project.findLinkedVideoOf(oldAudioId)?.let { (videoTrack, videoClip) ->
+                val videoDup = videoClip.copy(
+                    id = UUID.randomUUID().toString(),
+                    offsetMs = videoClip.timelineEndMs,
+                )
+                updated = updated.updateVideoTrack(videoTrack.id) { t ->
+                    t.copy(clips = (t.clips + videoDup).toMutableList())
+                }
+                // Re-link the new audio copy to the new video copy
+                updated = updated.updateTrack(
+                    updated.findClip(newAudioId)!!.first.id,
+                ) { t ->
+                    t.copy(
+                        clips = t.clips.map {
+                            if (it.id == newAudioId) it.copy(linkedVideoClipId = videoDup.id) else it
+                        }.toMutableList(),
+                    )
                 }
             }
         }
@@ -1091,14 +1143,19 @@ class EditorViewModel(
         // usual result of one or more splits) merge instantly at the model
         // level — no render, no new file.
         TrackClip.losslessMergeOrNull(clips)?.let { mergedClip ->
+            // Keep the link when every merged clip was the audio layer of the
+            // same video clip
+            val link = clips.map { it.linkedVideoClipId }.distinct()
+                .singleOrNull()
+            val merged = mergedClip.copy(linkedVideoClipId = link)
             val updated = project.updateTrack(track.id) { t ->
                 t.copy(
-                    clips = (t.clips.filterNot { ids.contains(it.id) } + mergedClip).toMutableList(),
+                    clips = (t.clips.filterNot { ids.contains(it.id) } + merged).toMutableList(),
                 )
             }
             publish(updated)
             prepareProjectAsync(updated)
-            _selectedClipIds.value = setOf(mergedClip.id)
+            _selectedClipIds.value = setOf(merged.id)
             return
         }
 
@@ -1447,9 +1504,8 @@ class EditorViewModel(
         }
         viewModelScope.launch {
             try {
-                val missing = project.allClips.filter { pcmCache.getPlayable(it) == null } +
-                    project.allVideoClips.map { it.asAudioClip() }
-                        .filter { pcmCache.getPlayable(it) == null }
+                val missing = project.allAudibleClips
+                    .filter { pcmCache.getPlayable(it) == null }
                 if (missing.isNotEmpty()) {
                     _processingState.value = ProcessingState.Processing(0f, "Preparing playback...")
                     pcmCache.prepareProject(missing)
@@ -1722,6 +1778,14 @@ class EditorViewModel(
                             it.withoutOverlaps()
                         }
                     }
+                    // A video with a soundtrack occupies TWO layers: the video
+                    // lane plus a linked audio lane below it (Vegas-style),
+                    // so the pair can be moved as one and edited half by half.
+                    // Use the clip's actual offset after overlap resolution.
+                    val placedFinal = withPosition.findVideoClip(placed.id)?.second ?: placed
+                    if (placedFinal.hasAudio) {
+                        withPosition = withPosition.addLinkedAudioShadow(trackAfter.id, placedFinal)
+                    }
                     publish(withPosition)
                     prepareProjectAsync(withPosition)
                     // Pre-load a thumbnail for the new clip
@@ -1746,6 +1810,86 @@ class EditorViewModel(
     // VIDEO — clip management (non-destructive, model-level)
     // ====================================================================
 
+    /**
+     * Adds the audio layer linked to an imported video clip: a [TrackClip]
+     * mirroring the video soundtrack on the audio track paired with the video
+     * track by lane position (a new audio track is created when the project
+     * has none), at the same timeline offset. The two clips are hooked via
+     * [TrackClip.linkedVideoClipId]: moving, splitting, duplicating or
+     * deleting the video involves the audio layer and vice versa, while each
+     * half stays editable on its own (tap it).
+     */
+    private fun Project.addLinkedAudioShadow(videoTrackId: Int, videoClip: VideoClip): Project {
+        val shadow = videoClip.asAudioClip().copy(
+            id = UUID.randomUUID().toString(),
+            linkedVideoClipId = videoClip.id,
+            offsetMs = videoClip.offsetMs,
+        )
+        var p = this
+        var audioTrackId = pairedAudioTrackIdFor(videoTrackId) ?: tracks.firstOrNull()?.id
+        if (audioTrackId == null) {
+            p = p.addTrack(Track(p.tracks.size + 1))
+            audioTrackId = p.tracks.last().id
+        }
+        val targetId = audioTrackId
+        // The shadow keeps the video's exact offset and pushes overlapping
+        // audio clips right, so the pair never desyncs on import
+        return p.updateTrack(targetId) { t -> t.insertClipAt(shadow) }
+    }
+
+    /**
+     * Applies [transform] to the audio layer linked to the given video clip
+     * (used to keep the pair in sync on offset/trims/speed/fades/volume when
+     * the video half is edited from the timeline or its settings sheet).
+     */
+    private fun Project.propagateToShadow(
+        videoClipId: String,
+        transform: (TrackClip) -> TrackClip,
+    ): Project {
+        val (shadowTrack, shadow) = findAudioShadowOf(videoClipId) ?: return this
+        return updateTrack(shadowTrack.id) { t ->
+            t.copy(
+                clips = t.clips.map { if (it.id == shadow.id) transform(it) else it }.toMutableList(),
+            )
+        }
+    }
+
+    /**
+     * After video clips are merged into [mergedClip], carries their linked
+     * audio layers along: the old shadows are removed and, when the merged
+     * clip has a soundtrack, a single new shadow linked to [mergedClip] is
+     * placed on the same audio track (or the track paired with the video
+     * track) at the merged clip's offset.
+     */
+    private fun Project.relinkMergedVideoShadows(
+        oldClips: List<VideoClip>,
+        mergedClip: VideoClip,
+    ): Project {
+        val oldIds = oldClips.map { it.id }.toSet()
+        var p = this
+        var shadowTrackId: Int? = null
+        for (t in tracks) {
+            if (t.clips.none { it.linkedVideoClipId in oldIds }) continue
+            if (shadowTrackId == null) shadowTrackId = t.id
+            p = p.updateTrack(t.id) { tt ->
+                tt.copy(
+                    clips = tt.clips.filterNot { it.linkedVideoClipId in oldIds }.toMutableList(),
+                )
+            }
+        }
+        if (!mergedClip.hasAudio) return p
+        val targetId = shadowTrackId
+            ?: videoTracks.firstOrNull()?.id?.let { pairedAudioTrackIdFor(it) }
+            ?: tracks.firstOrNull()?.id
+            ?: return p
+        val shadow = mergedClip.asAudioClip().copy(
+            id = UUID.randomUUID().toString(),
+            linkedVideoClipId = mergedClip.id,
+            offsetMs = mergedClip.offsetMs,
+        )
+        return p.updateTrack(targetId) { t -> t.insertClipAt(shadow) }
+    }
+
     /** Selects a video clip (multi-select with [multiSelect]). */
     fun selectVideoClip(clipId: String, multiSelect: Boolean = false) {
         val current = _selectedVideoClipIds.value.toMutableSet()
@@ -1762,35 +1906,17 @@ class EditorViewModel(
     /** Moves a video clip on the timeline (no overlaps allowed in the track). */
     fun moveVideoClip(trackId: Int, clipId: String, offsetMs: Long) {
         val project = currentProject ?: return
-        val updated = project.updateVideoTrack(trackId) { track ->
-            track.copy(
-                clips = track.clips.map {
-                    if (it.id == clipId) it.copy(offsetMs = offsetMs.coerceAtLeast(0)) else it
-                }.toMutableList()
-            )
-        }
-        publish(updated.updateVideoTrack(trackId) { it.withoutOverlaps() })
+        publish(project.moveVideoClipLinked(trackId, trackId, clipId, offsetMs))
     }
 
-    /** Moves a video clip from one video track to another. */
+    /**
+     * Moves a video clip from one video track to another (drag & drop between
+     * layers). When the clip has a linked audio layer, the audio moves too, to
+     * the audio layer paired with the target video layer.
+     */
     fun moveVideoClipToTrack(fromTrackId: Int, toTrackId: Int, clipId: String, newOffsetMs: Long) {
         val project = currentProject ?: return
-        if (fromTrackId == toTrackId) {
-            moveVideoClip(fromTrackId, clipId, newOffsetMs)
-            return
-        }
-        val fromTrack = project.findVideoTrack(fromTrackId) ?: return
-        val clip = fromTrack.clips.find { it.id == clipId } ?: return
-        if (project.findVideoTrack(toTrackId) == null) return
-
-        val updated = project.updateVideoTrack(fromTrackId) { t ->
-            t.copy(clips = t.clips.filterNot { it.id == clipId }.toMutableList())
-        }
-        val moved = clip.copy(offsetMs = newOffsetMs.coerceAtLeast(0))
-        val finalProject = updated.updateVideoTrack(toTrackId) { t ->
-            t.copy(clips = (t.clips + moved).toMutableList())
-        }
-        publish(finalProject.updateVideoTrack(toTrackId) { it.withoutOverlaps() })
+        publish(project.moveVideoClipLinked(fromTrackId, toTrackId, clipId, newOffsetMs))
         _selectedVideoClipIds.value = setOf(clipId)
     }
 
@@ -1800,7 +1926,7 @@ class EditorViewModel(
      */
     fun trimVideoClipEdges(trackId: Int, clipId: String, startTrimMs: Long, endTrimMs: Long) {
         val project = currentProject ?: return
-        publish(project.updateVideoTrack(trackId) { track ->
+        var updated = project.updateVideoTrack(trackId) { track ->
             track.copy(
                 clips = track.clips.map {
                     if (it.id == clipId) {
@@ -1810,13 +1936,20 @@ class EditorViewModel(
                     }
                 }.toMutableList()
             )
-        })
+        }
+        // Keep the linked audio layer in sync (same source range)
+        updated.findVideoClip(clipId)?.second?.let { clip ->
+            updated = updated.propagateToShadow(clip.id) {
+                it.copy(startTrimMs = clip.startTrimMs, endTrimMs = clip.endTrimMs)
+            }
+        }
+        publish(updated)
     }
 
     /** Drags the left edge of a video clip (offset + start trim). */
     fun trimVideoClipStartEdge(trackId: Int, clipId: String, newOffsetMs: Long, newStartTrimMs: Long) {
         val project = currentProject ?: return
-        val updated = project.updateVideoTrack(trackId) { track ->
+        var updated = project.updateVideoTrack(trackId) { track ->
             track.copy(
                 clips = track.clips.map {
                     if (it.id == clipId) {
@@ -1830,13 +1963,20 @@ class EditorViewModel(
                 }.toMutableList()
             )
         }
-        publish(updated.updateVideoTrack(trackId) { it.withoutOverlaps() })
+        updated = updated.updateVideoTrack(trackId) { it.withoutOverlaps() }
+        // The linked audio layer follows the same edge
+        updated.findVideoClip(clipId)?.second?.let { clip ->
+            updated = updated.propagateToShadow(clip.id) {
+                it.copy(offsetMs = clip.offsetMs, startTrimMs = clip.startTrimMs)
+            }
+        }
+        publish(updated)
     }
 
     /** Drags the right edge of a video clip (end trim). */
     fun trimVideoClipEndEdge(trackId: Int, clipId: String, newEndTrimMs: Long) {
         val project = currentProject ?: return
-        val updated = project.updateVideoTrack(trackId) { track ->
+        var updated = project.updateVideoTrack(trackId) { track ->
             track.copy(
                 clips = track.clips.map {
                     if (it.id == clipId) {
@@ -1847,7 +1987,14 @@ class EditorViewModel(
                 }.toMutableList()
             )
         }
-        publish(updated.updateVideoTrack(trackId) { it.withoutOverlaps() })
+        updated = updated.updateVideoTrack(trackId) { it.withoutOverlaps() }
+        // The linked audio layer follows the same edge
+        updated.findVideoClip(clipId)?.second?.let { clip ->
+            updated = updated.propagateToShadow(clip.id) {
+                it.copy(endTrimMs = clip.endTrimMs)
+            }
+        }
+        publish(updated)
     }
 
     /**
@@ -1856,23 +2003,28 @@ class EditorViewModel(
      */
     fun splitVideoClip(trackId: Int, clipId: String, atTimelineMs: Long) {
         val project = currentProject ?: return
-        val (updated, leftId) = project.splitVideoClipAt(trackId, clipId, atTimelineMs)
+        val (updated, leftId) = project.splitVideoClipLinked(trackId, clipId, atTimelineMs)
         if (updated === project) return
         publish(updated)
         _selectedVideoClipIds.value = setOf(leftId)
     }
 
     /**
-     * Pure split of one video clip: returns the updated project and the id of
-     * the left part (unchanged project + empty id when the split is invalid).
+     * Pure split of one video clip: returns the updated project plus the ids
+     * of the left and right parts (unchanged project + empty ids when the
+     * split is invalid).
      */
-    private fun Project.splitVideoClipAt(trackId: Int, clipId: String, atTimelineMs: Long): Pair<Project, String> {
-        val track = findVideoTrack(trackId) ?: return this to ""
-        val clip = track.clips.find { it.id == clipId } ?: return this to ""
+    private fun Project.splitVideoClipAt(
+        trackId: Int,
+        clipId: String,
+        atTimelineMs: Long,
+    ): Triple<Project, String, String> {
+        val track = findVideoTrack(trackId) ?: return Triple(this, "", "")
+        val clip = track.clips.find { it.id == clipId } ?: return Triple(this, "", "")
 
         val clipStart = clip.timelineStartMs
         val clipEnd = clip.timelineEndMs
-        if (clipEnd - clipStart < 2 * VideoClip.MIN_VISIBLE_MS) return this to ""
+        if (clipEnd - clipStart < 2 * VideoClip.MIN_VISIBLE_MS) return Triple(this, "", "")
         val split = atTimelineMs.coerceIn(
             clipStart + VideoClip.MIN_VISIBLE_MS,
             clipEnd - VideoClip.MIN_VISIBLE_MS,
@@ -1893,7 +2045,33 @@ class EditorViewModel(
             if (c.id == clipId) listOf(left, right) else listOf(c)
         }.toMutableList()
 
-        return updateVideoTrack(trackId) { it.copy(clips = newClips) } to left.id
+        return Triple(updateVideoTrack(trackId) { it.copy(clips = newClips) }, left.id, right.id)
+    }
+
+    /**
+     * Split of one video clip that also splits its linked audio layer (when
+     * present): the two new pairs are re-linked (left-left, right-right).
+     */
+    private fun Project.splitVideoClipLinked(
+        trackId: Int,
+        clipId: String,
+        atTimelineMs: Long,
+    ): Triple<Project, String, String> {
+        val (afterVideo, leftId, rightId) = splitVideoClipAt(trackId, clipId, atTimelineMs)
+        if (afterVideo === this) return Triple(this, "", "")
+        val shadow = findAudioShadowOf(clipId) ?: return Triple(afterVideo, leftId, rightId)
+        val (shadowTrack, shadowClip) = shadow
+        val (afterBoth, _, shadowRightId) = afterVideo.splitAudioClipAt(shadowTrack.id, shadowClip.id, atTimelineMs)
+        if (afterBoth === afterVideo) return Triple(afterVideo, leftId, rightId)
+        // The right audio piece must point at the right video piece
+        val relinked = afterBoth.updateTrack(shadowTrack.id) { t ->
+            t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id == shadowRightId) c.copy(linkedVideoClipId = rightId) else c
+                }.toMutableList(),
+            )
+        }
+        return Triple(relinked, leftId, rightId)
     }
 
     /** Splits all selected video clips that span the playhead. */
@@ -1920,14 +2098,20 @@ class EditorViewModel(
      */
     fun deleteSelectedVideoClips(closeGaps: Boolean = false) {
         val project = currentProject ?: return
-        val ids = _selectedVideoClipIds.value
+        var ids = _selectedVideoClipIds.value
         if (ids.isEmpty()) return
+        // Deleting one half of a linked pair deletes the other half too
+        ids = project.expandIdsWithLinks(ids)
         var updated = project
         for (track in project.videoTracks) {
             updated = updated.updateVideoTrack(track.id) { it.removeClips(ids, closeGaps) }
         }
+        for (track in project.tracks) {
+            updated = updated.updateTrack(track.id) { it.removeClips(ids, closeGaps) }
+        }
         publish(updated)
         _selectedVideoClipIds.value = emptySet()
+        _selectedClipIds.value = _selectedClipIds.value - ids
     }
 
     /** Duplicates the selected video clips, placing copies right after the originals. */
@@ -1937,15 +2121,31 @@ class EditorViewModel(
         if (ids.isEmpty()) return
         var updated = project
         val newIds = mutableSetOf<String>()
+        // old video clip id -> new copy id, for re-linking the audio halves
+        val newVideoIds = mutableMapOf<String, String>()
         for (track in project.videoTracks) {
             val duplicates = track.clips.filter { ids.contains(it.id) }.map {
                 val copy = it.copy(id = UUID.randomUUID().toString(), offsetMs = it.timelineEndMs)
                 newIds.add(copy.id)
+                newVideoIds[it.id] = copy.id
                 copy
             }
             if (duplicates.isNotEmpty()) {
                 updated = updated.updateVideoTrack(track.id) { t ->
                     t.copy(clips = (t.clips + duplicates).toMutableList())
+                }
+            }
+        }
+        // Duplicate the linked audio layers of the duplicated video clips
+        for ((oldVideoId, newVideoId) in newVideoIds) {
+            project.findAudioShadowOf(oldVideoId)?.let { (shadowTrack, shadow) ->
+                val shadowDup = shadow.copy(
+                    id = UUID.randomUUID().toString(),
+                    offsetMs = shadow.timelineEndMs,
+                    linkedVideoClipId = newVideoId,
+                )
+                updated = updated.updateTrack(shadowTrack.id) { t ->
+                    t.copy(clips = (t.clips + shadowDup).toMutableList())
                 }
             }
         }
@@ -1970,11 +2170,13 @@ class EditorViewModel(
         // usual result of one or more splits) merge instantly at the model
         // level — no MediaCodec re-encode of the whole range.
         VideoClip.losslessMergeOrNull(clips)?.let { mergedClip ->
-            val updated = project.updateVideoTrack(track.id) { t ->
+            var updated = project.updateVideoTrack(track.id) { t ->
                 t.copy(
                     clips = (t.clips.filterNot { ids.contains(it.id) } + mergedClip).toMutableList(),
                 )
             }
+            // The linked audio layers follow the merge into a single shadow
+            updated = updated.relinkMergedVideoShadows(clips, mergedClip)
             publish(updated)
             prepareProjectAsync(updated)
             _selectedVideoClipIds.value = setOf(mergedClip.id)
@@ -2030,12 +2232,14 @@ class EditorViewModel(
                     sourceHeight = info?.height ?: 0,
                     hasAudio = info?.hasAudio ?: true,
                 )
-                val updated = project.updateVideoTrack(track.id) { t ->
+                var updated = project.updateVideoTrack(track.id) { t ->
                     t.copy(
                         clips = (t.clips.filterNot { ids.contains(it.id) } + mergedClip)
                             .toMutableList(),
                     )
                 }
+                // The linked audio layers follow the merge into a single shadow
+                updated = updated.relinkMergedVideoShadows(clips, mergedClip)
                 publish(updated)
                 prepareProjectAsync(updated)
                 _selectedVideoClipIds.value = setOf(mergedClip.id)
@@ -2068,6 +2272,24 @@ class EditorViewModel(
             }
             // Speed changes alter the timeline duration: keep the track overlap-free
             updated = updated.updateVideoTrack(track.id) { it.withoutOverlaps() }
+        }
+        // Sync-critical fields (position, trims, speed, volume, fades) propagate
+        // to the linked audio layers, so the pair never desyncs; audio-only
+        // edits (pitch etc.) stay on the audio half
+        for (id in ids) {
+            updated.findVideoClip(id)?.second?.let { clip ->
+                updated = updated.propagateToShadow(clip.id) { shadow ->
+                    shadow.copy(
+                        offsetMs = clip.offsetMs,
+                        startTrimMs = clip.startTrimMs,
+                        endTrimMs = clip.endTrimMs,
+                        speed = clip.speed,
+                        volume = clip.volume,
+                        fadeInMs = clip.fadeInMs,
+                        fadeOutMs = clip.fadeOutMs,
+                    )
+                }
+            }
         }
         // Single publish: one undo snapshot per logical edit, not per track
         publish(updated)

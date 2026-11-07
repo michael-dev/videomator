@@ -127,6 +127,24 @@ data class Track(
     }
 
     /**
+     * Returns a copy of this track with [clip] inserted keeping its exact
+     * [TrackClip.offsetMs]: clips that overlap it are pushed right after it
+     * (the inserted clip always wins its position — used for the linked audio
+     * layer of a video, which must stay in sync with the video clip).
+     */
+    fun insertClipAt(clip: TrackClip): Track {
+        val end = clip.offsetMs + clip.timelineDurationMs
+        val pushed = clips.filter { it.id != clip.id }.map { c ->
+            if (c.timelineStartMs < end && c.timelineEndMs > clip.offsetMs) {
+                c.copy(offsetMs = maxOf(c.offsetMs, end))
+            } else {
+                c
+            }
+        }
+        return copy(clips = (pushed + clip).toMutableList()).withoutOverlaps()
+    }
+
+    /**
      * Returns a copy of this track where no two clips overlap: clips are
      * sorted by offset and any clip that would overlap the previous one is
      * pushed to the right (insert behavior).
@@ -179,6 +197,10 @@ data class Track(
  * @property processedFilePath Path to the processed audio file (legacy, unused by realtime engine)
  * @property isSelected Whether the clip is currently selected
  * @property color Clip color (defaults to track color)
+ * @property linkedVideoClipId When this clip is the audio layer of a video
+ *   clip (Vegas-style linked A/V pair), the id of that [org.videomator.domain.model.video.VideoClip].
+ *   Linked clips move, split, duplicate and delete together; the audio half
+ *   can still be edited separately (volume, pitch, fades) by tapping it.
  */
 data class TrackClip(
     val id: String,
@@ -196,6 +218,7 @@ data class TrackClip(
     var processedFilePath: String? = null,
     var isSelected: Boolean = false,
     var color: Long? = null,
+    var linkedVideoClipId: String? = null,
 ) : Serializable {
 
     /** Visible source duration in milliseconds (within trims). */
@@ -266,6 +289,7 @@ data class TrackClip(
         processedFilePath: String? = this.processedFilePath,
         isSelected: Boolean = this.isSelected,
         color: Long? = this.color,
+        linkedVideoClipId: String? = this.linkedVideoClipId,
     ): TrackClip {
         return this.copy(
             id = id,
@@ -283,6 +307,7 @@ data class TrackClip(
             processedFilePath = processedFilePath,
             isSelected = isSelected,
             color = color,
+            linkedVideoClipId = linkedVideoClipId,
         )
     }
 

@@ -38,8 +38,11 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.VideoCall
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -397,8 +400,13 @@ fun VideoTimelineArea(
     val headerWidth = 88.dp
     val videoCount = project.videoTracks.size
     val audioCount = project.tracks.size
-    val lanesHeight = (trackHeight.value * (videoCount + audioCount).coerceAtLeast(1)).dp
+    // +1 row: the "add layer" row at the bottom of the lanes
+    val lanesHeight = (trackHeight.value * (videoCount + audioCount + 1).coerceAtLeast(1)).dp
     val laneHeightPx = with(density) { trackHeight.toPx() }
+    // Linked A/V pairs: video clips with an audio layer, audio clips linked to a video
+    val shadowedVideoClipIds = project.linkedVideoClipIds
+    val linkedAudioClipIds = project.allClips.filter { it.linkedVideoClipId != null }
+        .map { it.id }.toSet()
 
     var viewportWidthPx by remember { mutableStateOf(0) }
 
@@ -445,8 +453,11 @@ fun VideoTimelineArea(
         val ds = videoDrag ?: return
         videoDrag = null
         if (project.videoTracks.isEmpty()) return
+        // ds.yPx is the TOP edge of the dragged lane: the finger sits around
+        // the lane center (yPx + h/2), so the target lane is the floor of the
+        // center position — a drag must cross half a lane to change layer.
         val targetLane = ((ds.yPx + laneHeightPx / 2) / laneHeightPx)
-            .roundToInt()
+            .toInt()
             .coerceIn(0, project.videoTracks.lastIndex)
         val targetTrackId = project.videoTracks[targetLane].id
         val targetOffset = snap(ds.xMs.toLong()).coerceAtLeast(0)
@@ -458,8 +469,9 @@ fun VideoTimelineArea(
         val ds = audioDrag ?: return
         audioDrag = null
         if (project.tracks.isEmpty()) return
-        val targetLane = ((ds.yPx + laneHeightPx / 2) / laneHeightPx)
-            .roundToInt()
+        // Audio lanes start BELOW the video lanes: subtract the video lane
+        // count to get the audio lane index.
+        val targetLane = (((ds.yPx + laneHeightPx / 2) / laneHeightPx).toInt() - videoCount)
             .coerceIn(0, project.tracks.lastIndex)
         val targetTrackId = project.tracks[targetLane].id
         val targetOffset = snap(ds.xMs.toLong()).coerceAtLeast(0)
@@ -526,6 +538,14 @@ fun VideoTimelineArea(
                         onLongPress = { onTrackLongPress(track.id) },
                     )
                 }
+                // Header cell aligned with the "add layer" row
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(trackHeight)
+                        .background(Color(0xFF1A1A1A))
+                        .border(0.5.dp, Color(0xFF2E2E2E))
+                )
             }
 
             // Lanes
@@ -574,6 +594,7 @@ fun VideoTimelineArea(
                                 snapEnabled = timelineState.snapToGrid,
                                 gridSizeMs = timelineState.gridSizeMs,
                                 selectedClipIds = selectedVideoClipIds,
+                                linkedVideoClipIds = shadowedVideoClipIds,
                                 dropPointMs = selectedVideoDropPoint
                                     ?.takeIf { it.first == track.id }?.second,
                                 onImportAt = onImportVideoAt,
@@ -617,6 +638,7 @@ fun VideoTimelineArea(
                                 snapEnabled = timelineState.snapToGrid,
                                 gridSizeMs = timelineState.gridSizeMs,
                                 selectedClipIds = selectedClipIds,
+                                linkedAudioClipIds = linkedAudioClipIds,
                                 dropPointMs = selectedDropPoint
                                     ?.takeIf { it.first == track.id }?.second,
                                 onImportAt = onImportAudioAt,
@@ -645,6 +667,40 @@ fun VideoTimelineArea(
                                 onClipDragEnd = { endAudioClipDrag() },
                                 onClipDragCancel = { audioDrag = null },
                             )
+                        }
+
+                        // "Add layer" row at the bottom: appends a new video
+                        // layer (PiP overlay) or audio layer to the timeline
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(trackHeight)
+                                .background(Color(0xFF1A1A1A))
+                                .border(0.5.dp, Color(0xFF2E2E2E))
+                                // Consume taps: this row is not a clip lane
+                                .pointerInput(Unit) { detectTapGestures {} }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextButton(onClick = { viewModel.addVideoTrack() }) {
+                                Icon(
+                                    Icons.Filled.VideoCall,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add video layer")
+                            }
+                            TextButton(onClick = { viewModel.addTrack() }) {
+                                Icon(
+                                    Icons.Filled.PlaylistAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add audio layer")
+                            }
                         }
                     }
 
@@ -808,6 +864,7 @@ private fun VideoTrackLane(
     snapEnabled: Boolean,
     gridSizeMs: Long,
     selectedClipIds: Set<String>,
+    linkedVideoClipIds: Set<String>,
     dropPointMs: Long?,
     onImportAt: (Int, Long) -> Unit,
     onClipTap: (String) -> Unit,
@@ -835,6 +892,7 @@ private fun VideoTrackLane(
                 snapEnabled = snapEnabled,
                 gridSizeMs = gridSizeMs,
                 selected = selectedClipIds.contains(clip.id),
+                isLinked = linkedVideoClipIds.contains(clip.id),
                 onClipTap = onClipTap,
                 onClipSelect = onClipSelect,
                 onClipDragStart = onClipDragStart,
@@ -891,6 +949,7 @@ private fun VideoClipBlock(
     snapEnabled: Boolean,
     gridSizeMs: Long,
     selected: Boolean,
+    isLinked: Boolean = false,
     onClipTap: (String) -> Unit,
     onClipSelect: (String) -> Unit,
     onClipDragStart: (VideoClip) -> Unit,
@@ -1006,6 +1065,7 @@ private fun VideoClipBlock(
                 modifier = Modifier.width((widthDp - 8.dp).coerceAtLeast(2.dp))
             )
             val badges = buildList {
+                if (isLinked) add("A/V")
                 if (abs(clip.volume - 1f) > 0.01f) add("V${(clip.volume * 100).roundToInt()}%")
                 if (abs(clip.speed - 1f) > 0.01f) add(String.format(Locale.US, "%.2fx", clip.speed))
                 if (clip.rotation != 0) add("R${clip.normalizedRotation}°")

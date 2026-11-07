@@ -338,10 +338,14 @@ class AudioMixerEngine(
             }
         }
 
-        // Video clips contribute their soundtrack to the mix
+        // Video clips contribute their soundtrack to the mix — unless the
+        // video has a linked audio layer (shadow clip on an audio track),
+        // which is already mixed above: never double-count the same audio
+        val shadowedVideoIds = project.linkedVideoClipIds
         for (videoTrack in project.videoTracks) {
             if (videoTrack.isMuted) continue
             for (clip in videoTrack.clips) {
+                if (clip.id in shadowedVideoIds) continue
                 mixClipInto(clip.asAudioClip(), 1f, 0f, fromFrame, frames, out)
             }
         }

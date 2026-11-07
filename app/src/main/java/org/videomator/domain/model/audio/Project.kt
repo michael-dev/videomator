@@ -184,12 +184,21 @@ data class Project(
     fun removeVideoTrack(trackId: Int): Project {
         val target = videoTracks.find { it.id == trackId } ?: return this
         if (!target.isOverlay && videoTracks.any { it.isOverlay }) return this
+        val removedClipIds = target.clips.map { it.id }.toSet()
         val newTracks = videoTracks.toMutableList().apply { removeIf { it.id == trackId } }
         // Renumber remaining tracks, keeping the base track first
         val renumbered = newTracks.mapIndexed { index, track ->
             track.copy(id = index + 1, isOverlay = index > 0)
         }
-        return this.copy(videoTracks = renumbered, modifiedAt = Date())
+        // The audio layers linked to the removed video clips go away with them
+        val newAudioTracks = tracks.map { track ->
+            track.copy(
+                clips = track.clips
+                    .filterNot { it.linkedVideoClipId in removedClipIds }
+                    .toMutableList(),
+            )
+        }
+        return this.copy(videoTracks = renumbered, tracks = newAudioTracks, modifiedAt = Date())
     }
     
     /**
@@ -230,7 +239,7 @@ data class Project(
      * Finds an audio clip by ID across all tracks.
      */
     fun findClip(clipId: String): Pair<Track, TrackClip>? {
-        return tracks.firstNotNullOf { track ->
+        return tracks.firstNotNullOfOrNull { track ->
             track.clips.find { it.id == clipId }?.let { track to it }
         }
     }
@@ -239,9 +248,81 @@ data class Project(
      * Finds a video clip by ID across all video tracks.
      */
     fun findVideoClip(clipId: String): Pair<VideoTrack, VideoClip>? {
-        return videoTracks.firstNotNullOf { track ->
+        return videoTracks.firstNotNullOfOrNull { track ->
             track.clips.find { it.id == clipId }?.let { track to it }
         }
+    }
+
+    // ====================================================================
+    // Linked A/V pairs (video clip + its audio layer, Vegas-style)
+    // ====================================================================
+
+    /** Ids of the video clips that have a linked audio layer (shadow clip). */
+    val linkedVideoClipIds: Set<String>
+        get() = allClips.mapNotNullTo(mutableSetOf()) { it.linkedVideoClipId }
+
+    /**
+     * All clips that carry audible sound, as [TrackClip]: the audio clips plus
+     * the soundtrack of every video clip that has NO linked audio layer. When a
+     * video clip has a shadow clip, the shadow is mixed instead, so the video
+     * soundtrack is never double-counted in playback or export.
+     */
+    val allAudibleClips: List<TrackClip>
+        get() {
+            val shadowed = linkedVideoClipIds
+            return allClips + allVideoClips
+                .filter { it.id !in shadowed }
+                .map { it.asAudioClip() }
+        }
+
+    /** Finds the audio layer (shadow) linked to the given video clip. */
+    fun findAudioShadowOf(videoClipId: String): Pair<Track, TrackClip>? {
+        return tracks.firstNotNullOfOrNull { track ->
+            track.clips.find { it.linkedVideoClipId == videoClipId }?.let { track to it }
+        }
+    }
+
+    /** Finds the video clip linked to the given audio clip (null when not linked). */
+    fun findLinkedVideoOf(audioClipId: String): Pair<VideoTrack, VideoClip>? {
+        val videoClipId = findClip(audioClipId)?.second?.linkedVideoClipId ?: return null
+        return findVideoClip(videoClipId)
+    }
+
+    /**
+     * Expands [ids] with the linked counterparts: selecting, moving, deleting,
+     * duplicating or splitting one half of a linked pair always involves the
+     * other half too.
+     */
+    fun expandIdsWithLinks(ids: Set<String>): Set<String> {
+        if (ids.isEmpty()) return ids
+        val out = ids.toMutableSet()
+        for (clip in allClips) {
+            if (ids.contains(clip.id)) clip.linkedVideoClipId?.let { out.add(it) }
+        }
+        for (videoClip in allVideoClips) {
+            if (ids.contains(videoClip.id)) {
+                allClips.firstOrNull { it.linkedVideoClipId == videoClip.id }?.let { out.add(it.id) }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Audio track paired with the given video track by lane position (video
+     * lane i sits directly above audio lane i). Used to keep a linked A/V pair
+     * on adjacent layers when the pair is dragged across layers.
+     */
+    fun pairedAudioTrackIdFor(videoTrackId: Int): Int? {
+        val idx = videoTracks.indexOfFirst { it.id == videoTrackId }
+        if (idx < 0) return null
+        return tracks.getOrNull(idx)?.id
+    }
+
+    /** Video track paired with the given audio track by lane position. */
+    fun pairedVideoTrackIdFor(audioTrackId: Int): Int? {
+        val idx = tracks.indexOfFirst { it.id == audioTrackId }
+        if (idx < 0) return null
+        return videoTracks.getOrNull(idx)?.id
     }
     
     /**
@@ -322,13 +403,15 @@ data class Project(
      */
     fun moveClipsBy(clipIds: Set<String>, deltaMs: Long): Project {
         if (clipIds.isEmpty() || deltaMs == 0L) return this
+        // Linked A/V pairs move together: expand with the counterparts
+        val ids = expandIdsWithLinks(clipIds)
         var updated = this
         for (track in tracks) {
-            if (track.clips.none { clipIds.contains(it.id) }) continue
+            if (track.clips.none { ids.contains(it.id) }) continue
             updated = updated.updateTrack(track.id) { t ->
                 t.copy(
                     clips = t.clips.map { c ->
-                        if (clipIds.contains(c.id)) {
+                        if (ids.contains(c.id)) {
                             c.copy(offsetMs = (c.offsetMs + deltaMs).coerceAtLeast(0L))
                         } else {
                             c
@@ -338,11 +421,11 @@ data class Project(
             }
         }
         for (track in videoTracks) {
-            if (track.clips.none { clipIds.contains(it.id) }) continue
+            if (track.clips.none { ids.contains(it.id) }) continue
             updated = updated.updateVideoTrack(track.id) { t ->
                 t.copy(
                     clips = t.clips.map { c ->
-                        if (clipIds.contains(c.id)) {
+                        if (ids.contains(c.id)) {
                             c.copy(offsetMs = (c.offsetMs + deltaMs).coerceAtLeast(0L))
                         } else {
                             c
@@ -354,6 +437,89 @@ data class Project(
         return updated
     }
     
+    /**
+     * Moves a video clip on the timeline or across video tracks (drag &
+     * drop between layers). The linked audio layer (when present) moves in
+     * symbiosis: on a cross-track drag it lands on the audio track paired
+     * with the target video track; in both cases it keeps the video clip's
+     * actual (post-overlap-resolution) offset, pushing overlapping clips
+     * right so the pair never desyncs.
+     */
+    fun moveVideoClipLinked(
+        fromTrackId: Int,
+        toTrackId: Int,
+        clipId: String,
+        newOffsetMs: Long,
+    ): Project {
+        val fromTrack = findVideoTrack(fromTrackId) ?: return this
+        val clip = fromTrack.clips.find { it.id == clipId } ?: return this
+        if (findVideoTrack(toTrackId) == null) return this
+
+        var updated = updateVideoTrack(fromTrackId) { t ->
+            t.copy(clips = t.clips.filterNot { it.id == clipId }.toMutableList())
+        }
+        updated = updated.updateVideoTrack(toTrackId) { t ->
+            t.copy(clips = (t.clips + clip.copy(offsetMs = newOffsetMs.coerceAtLeast(0))).toMutableList())
+        }.updateVideoTrack(toTrackId) { it.withoutOverlaps() }
+
+        val actualOffset = updated.findVideoClip(clipId)?.second?.offsetMs
+            ?: newOffsetMs.coerceAtLeast(0)
+        val shadow = findAudioShadowOf(clipId) ?: return updated
+        val (shadowTrack, shadowClip) = shadow
+        val targetAudioTrackId = if (fromTrackId == toTrackId) {
+            shadowTrack.id
+        } else {
+            pairedAudioTrackIdFor(toTrackId) ?: shadowTrack.id
+        }
+        var u2 = updated.updateTrack(shadowTrack.id) { t ->
+            t.copy(clips = t.clips.filterNot { it.id == shadowClip.id }.toMutableList())
+        }
+        return u2.updateTrack(targetAudioTrackId) { t ->
+            t.insertClipAt(shadowClip.copy(offsetMs = actualOffset))
+        }
+    }
+
+    /**
+     * Moves an audio clip on the timeline or across audio tracks (drag &
+     * drop between layers). The linked video clip (when the audio clip is
+     * the shadow of a video) moves in symbiosis: on a cross-track drag it
+     * lands on the video track paired with the target audio track, at the
+     * audio clip's actual (post-overlap-resolution) offset.
+     */
+    fun moveAudioClipLinked(
+        fromTrackId: Int,
+        toTrackId: Int,
+        clipId: String,
+        newOffsetMs: Long,
+    ): Project {
+        val fromTrack = findTrack(fromTrackId) ?: return this
+        val clip = fromTrack.clips.find { it.id == clipId } ?: return this
+        if (findTrack(toTrackId) == null) return this
+
+        var updated = updateTrack(fromTrackId) { t ->
+            t.copy(clips = t.clips.filterNot { it.id == clipId }.toMutableList())
+        }
+        updated = updated.updateTrack(toTrackId) { t ->
+            t.copy(clips = (t.clips + clip.copy(offsetMs = newOffsetMs.coerceAtLeast(0))).toMutableList())
+        }.updateTrack(toTrackId) { it.withoutOverlaps() }
+
+        val actualOffset = updated.findClip(clipId)?.second?.offsetMs
+            ?: newOffsetMs.coerceAtLeast(0)
+        val linked = findLinkedVideoOf(clipId) ?: return updated
+        val (videoTrack, videoClip) = linked
+        val targetVideoTrackId = if (fromTrackId == toTrackId) {
+            videoTrack.id
+        } else {
+            pairedVideoTrackIdFor(toTrackId) ?: videoTrack.id
+        }
+        var u2 = updated.updateVideoTrack(videoTrack.id) { t ->
+            t.copy(clips = t.clips.filterNot { it.id == videoClip.id }.toMutableList())
+        }
+        return u2.updateVideoTrack(targetVideoTrackId) { t ->
+            t.insertClipAt(videoClip.copy(offsetMs = actualOffset))
+        }
+    }
+
     /**
      * Creates a copy with a new name.
      */

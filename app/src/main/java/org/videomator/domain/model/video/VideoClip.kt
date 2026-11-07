@@ -52,6 +52,24 @@ data class VideoTrack(
         get() = clips.filter { it.isSelected }
 
     /**
+     * Returns a copy of this track with [clip] inserted keeping its exact
+     * [VideoClip.offsetMs]: clips that overlap it are pushed right after it
+     * (the inserted clip always wins its position — used when a linked audio
+     * clip drags its video half along).
+     */
+    fun insertClipAt(clip: VideoClip): VideoTrack {
+        val end = clip.offsetMs + clip.timelineDurationMs
+        val pushed = clips.filter { it.id != clip.id }.map { c ->
+            if (c.timelineStartMs < end && c.timelineEndMs > clip.offsetMs) {
+                c.copy(offsetMs = maxOf(c.offsetMs, end))
+            } else {
+                c
+            }
+        }
+        return copy(clips = (pushed + clip).toMutableList()).withoutOverlaps()
+    }
+
+    /**
      * Returns a copy of this track where no two clips overlap: clips are
      * sorted by offset and any clip that would overlap the previous one is
      * pushed to the right (insert behavior). Same rule as audio tracks.

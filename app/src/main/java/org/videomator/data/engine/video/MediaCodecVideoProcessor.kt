@@ -374,8 +374,9 @@ class MediaCodecVideoProcessor(
             return@withContext false
         }
 
-        // Decode every audio source (audio clips + video clip soundtracks)
-        val audioClips = project.allClips + project.allVideoClips.map { it.asAudioClip() }
+        // Decode every audio source (audio clips + video clip soundtracks;
+        // videos with a linked audio layer are represented by their shadow)
+        val audioClips = project.allAudibleClips
         pcmCache.prepareProject(audioClips) { p -> onProgress(p * 0.5f) }
 
         val rendered = audioMixerEngine.renderOffline(project) { p ->
