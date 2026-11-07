@@ -1897,6 +1897,9 @@ internal fun TrackHeader(
     onLongPress: () -> Unit = {},
 ) {
     val color = Color(track.color)
+    // An EMPTY lane is neutral: no type-specific controls (M/S/volume) until
+    // a clip is loaded — the name shows "Layer N" for the same reason
+    val isEmpty = track.clips.isEmpty()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1918,47 +1921,64 @@ internal fun TrackHeader(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HeaderButton(
-                text = "M",
-                active = track.isMuted,
-                color = Color(0xFFE53935),
-                onClick = onToggleMute
-            )
-            HeaderButton(
-                text = "S",
-                active = track.isSolo,
-                color = Color(0xFF2EC685),
-                onClick = onToggleSolo
-            )
-            Text(
-                "${track.clips.size} clips",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF9E9E9E),
-                maxLines = 1
-            )
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Track volume (0..200%): the mixer applies it in real time
-            MiniVolumeSlider(
-                value = (track.volume / 2f).coerceIn(0f, 1f),
-                onValueChange = { onVolumeChange((it * 2f).coerceIn(0f, 2f)) },
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                Icons.Filled.Delete,
-                contentDescription = "Remove track",
-                tint = Color(0xFF9E9E9E),
-                modifier = Modifier
-                    .size(16.dp)
-                    .clickable { onRemove() }
-            )
+        if (isEmpty) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(Modifier.weight(1f))
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = "Remove layer",
+                    tint = Color(0xFF9E9E9E),
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable { onRemove() }
+                )
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HeaderButton(
+                    text = "M",
+                    active = track.isMuted,
+                    color = Color(0xFFE53935),
+                    onClick = onToggleMute
+                )
+                HeaderButton(
+                    text = "S",
+                    active = track.isSolo,
+                    color = Color(0xFF2EC685),
+                    onClick = onToggleSolo
+                )
+                Text(
+                    "${track.clips.size} clips",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF9E9E9E),
+                    maxLines = 1
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Track volume (0..200%): the mixer applies it in real time
+                MiniVolumeSlider(
+                    value = (track.volume / 2f).coerceIn(0f, 1f),
+                    onValueChange = { onVolumeChange((it * 2f).coerceIn(0f, 2f)) },
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = "Remove track",
+                    tint = Color(0xFF9E9E9E),
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable { onRemove() }
+                )
+            }
         }
     }
 }

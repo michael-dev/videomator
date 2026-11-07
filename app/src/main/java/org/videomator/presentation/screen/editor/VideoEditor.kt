@@ -905,6 +905,9 @@ private fun VideoTrackHeader(
     onRemove: () -> Unit,
 ) {
     val color = Color(track.color)
+    // An EMPTY lane is neutral: no M/PiP controls until a clip is loaded
+    // (the name shows "Layer N" for the same reason)
+    val isEmpty = track.clips.isEmpty()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -922,20 +925,22 @@ private fun VideoTrackHeader(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            HeaderButton(
-                text = "M",
-                active = track.isMuted,
-                color = Color(0xFFE53935),
-                onClick = onToggleMute
-            )
-            if (track.isOverlay) {
-                Text(
-                    "PiP",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF2196F3),
-                    modifier = Modifier.align(Alignment.CenterVertically)
+        if (!isEmpty) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                HeaderButton(
+                    text = "M",
+                    active = track.isMuted,
+                    color = Color(0xFFE53935),
+                    onClick = onToggleMute
                 )
+                if (track.isOverlay) {
+                    Text(
+                        "PiP",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF2196F3),
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -947,11 +952,13 @@ private fun VideoTrackHeader(
                     .size(18.dp)
                     .clickable { onRemove() }
             )
-            Text(
-                "${track.clips.size} clips",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF9E9E9E)
-            )
+            if (!isEmpty) {
+                Text(
+                    "${track.clips.size} clips",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF9E9E9E)
+                )
+            }
         }
     }
 }
