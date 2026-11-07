@@ -587,7 +587,9 @@ fun VideoTimelineArea(
                         val track = project.videoTracks[idx]
                         VideoTrackHeader(
                             track = track,
-                            displayName = laneDisplayName(track.name, pos),
+                            displayName = laneDisplayName(
+                                track.name, pos, track.clips.isNotEmpty(), idx, isVideo = true,
+                            ),
                             selected = track.id == selectedVideoTrackId,
                             height = trackHeight,
                             onToggleMute = { viewModel.toggleVideoTrackMute(track.id) },
@@ -598,7 +600,9 @@ fun VideoTimelineArea(
                         val track = project.tracks[idx]
                         TrackHeader(
                             track = track,
-                            displayName = laneDisplayName(track.name, pos),
+                            displayName = laneDisplayName(
+                                track.name, pos, track.clips.isNotEmpty(), idx, isVideo = false,
+                            ),
                             selected = track.id == selectedTrackId,
                             height = trackHeight,
                             onToggleMute = { viewModel.toggleTrackMute(track.id) },

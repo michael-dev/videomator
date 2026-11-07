@@ -1238,13 +1238,24 @@ internal fun AssistChip(text: String, onClick: () -> Unit, enabled: Boolean = tr
 internal val DEFAULT_LANE_NAME_REGEX = Regex("(Video|Audio|Track|Layer) \\d+")
 
 /**
- * Display name of a lane at position [pos] (0-based): default-named lanes are
- * numbered neutrally in display order ("Layer 1", "Layer 2", ...) — the app
- * must not presume the content type the user will load; custom names set by
- * the user are kept as-is.
+ * Display name of a lane at position [pos] (0-based):
+ * - custom name set by the user → kept as-is;
+ * - lane WITH clips → typed name "Video N" / "Audio N" (N = index within its
+ *   own type list), so Video 1 sits directly above its Audio 1;
+ * - empty lane → neutral "Layer <pos+1>" (the app must not presume what the
+ *   user will load on an empty lane).
  */
-internal fun laneDisplayName(name: String, pos: Int): String =
-    if (name.matches(DEFAULT_LANE_NAME_REGEX)) "Layer ${pos + 1}" else name
+internal fun laneDisplayName(
+    name: String,
+    pos: Int,
+    hasClips: Boolean,
+    typeIndex: Int,
+    isVideo: Boolean,
+): String = when {
+    !name.matches(DEFAULT_LANE_NAME_REGEX) -> name
+    hasClips -> if (isVideo) "Video ${typeIndex + 1}" else "Audio ${typeIndex + 1}"
+    else -> "Layer ${pos + 1}"
+}
 
 internal data class ClipDragState(
     val clip: TrackClip,
@@ -1423,7 +1434,9 @@ private fun TimelineArea(
                 project.tracks.forEachIndexed { pos, track ->
                     TrackHeader(
                         track = track,
-                        displayName = laneDisplayName(track.name, pos),
+                        displayName = laneDisplayName(
+                            track.name, pos, track.clips.isNotEmpty(), pos, isVideo = false,
+                        ),
                         selected = track.id == selectedTrackId,
                         height = trackHeight,
                         onToggleMute = { viewModel.toggleTrackMute(track.id) },
