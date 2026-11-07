@@ -87,6 +87,18 @@ data class Project(
      */
     val totalClips: Int
         get() = tracks.sumOf { it.clips.size } + videoTracks.sumOf { it.clips.size }
+
+    /**
+     * Number of clips as perceived by the user: video clips plus audio clips
+     * that are NOT the linked audio layer of a video (the shadow of a linked
+     * A/V pair is not a separate clip for the user).
+     */
+    val userClipCount: Int
+        get() = allVideoClips.size + allClips.count { it.linkedVideoClipId == null }
+
+    /** Number of layers (lanes) in the timeline: audio tracks + video tracks. */
+    val layerCount: Int
+        get() = tracks.size + videoTracks.size
     
     /**
      * Checks if the project has any clips.
@@ -567,8 +579,8 @@ data class ProjectInfo(
                 createdAt = project.createdAt,
                 modifiedAt = project.modifiedAt,
                 thumbnailPath = project.thumbnailPath,
-                trackCount = project.tracks.size + project.videoTracks.size,
-                clipCount = project.totalClips,
+                trackCount = project.layerCount,
+                clipCount = project.userClipCount,
                 totalDurationMs = project.totalDurationMs,
                 hasVideo = project.hasVideoClips,
                 hasAudio = project.hasAudioClips,

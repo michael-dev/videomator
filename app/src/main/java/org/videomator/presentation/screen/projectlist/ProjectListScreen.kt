@@ -781,7 +781,9 @@ private fun ProjectCard(
                             }
                         }
                         Text(
-                            text = "$trackCount tracks, $clipCount clips",
+                            // Content first (clips), then structure (layers);
+                            // clipCount excludes linked A/V shadows
+                            text = "$clipCount clips · $trackCount layers",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )

@@ -241,6 +241,14 @@ class LinkedAudioVideoTest {
     }
 
     @Test
+    fun `userClipCount excludes linked audio shadows, layerCount counts all lanes`() {
+        val p = projectWithPair() // 1 video + its shadow + 1 plain audio clip
+        assertEquals(2, p.userClipCount) // the video and the music, not the shadow
+        assertEquals(3, p.layerCount)    // 2 audio lanes + 1 video lane
+        assertEquals(3, p.totalClips)    // raw count includes the shadow
+    }
+
+    @Test
     fun `linkedVideoClipIds lists only videos with a shadow`() {
         val p = projectWithPair().let { base ->
             base.updateVideoTrack(1) { t ->

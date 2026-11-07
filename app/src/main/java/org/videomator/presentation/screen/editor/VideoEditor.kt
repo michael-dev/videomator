@@ -944,6 +944,8 @@ private fun VideoTrackHeader(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Empty lane: delete aligned right, like the empty audio lane
+            if (isEmpty) Spacer(Modifier.weight(1f))
             Icon(
                 Icons.Filled.Delete,
                 contentDescription = "Remove video track",
