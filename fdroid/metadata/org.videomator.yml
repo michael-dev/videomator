@@ -37,7 +37,7 @@ Builds:
 
   - versionName: 0.6.4
     versionCode: 9
-    commit: 2d6776f6ae7d998bfb1d1c7bc16408e13c36e100
+    commit: 77f2a376a580bcc217838fe41b682553b4128af9
     timeout: 7200
     subdir: app
     gradle:
