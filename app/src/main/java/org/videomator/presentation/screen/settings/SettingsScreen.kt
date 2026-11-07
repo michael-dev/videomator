@@ -313,7 +313,6 @@ private fun SettingsContent(
                     AppSettingsRepository.THEME_LIGHT -> "Light"
                     else -> "System"
                 },
-                subtitle = "Applies immediately, no restart needed",
                 onClick = onThemeClick
             )
         }
