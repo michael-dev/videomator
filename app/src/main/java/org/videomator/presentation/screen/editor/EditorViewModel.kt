@@ -655,7 +655,7 @@ class EditorViewModel(
     /** Adds a new empty track. */
     fun addTrack() {
         val project = currentProject ?: return
-        val name = "Track ${project.tracks.size + 1}"
+        val name = "Layer ${project.tracks.size + 1}"
         publish(project.addTrack(Track(project.tracks.size + 1, name)))
     }
 
@@ -744,10 +744,18 @@ class EditorViewModel(
         run {
             val project = currentProject ?: return@run
             val drop = _selectedDropPoint.value
-            val targetTrackId = trackId
+            val requestedTrackId = trackId
                 ?: drop?.first
                 ?: _selectedTrackId.value
                 ?: project.tracks.firstOrNull()?.id
+            // The "+" of a VIDEO lane may be used to import audio (and vice
+            // versa): map to the paired lane — A/V pairs are adjacent by design
+            val targetTrackId = if (requestedTrackId != null && project.findTrack(requestedTrackId) != null) {
+                requestedTrackId
+            } else {
+                requestedTrackId?.let { project.pairedAudioTrackIdFor(it) }
+                    ?: project.tracks.firstOrNull()?.id
+            }
             // When null, the use case creates a track (unified projects may
             // have all audio tracks removed).
             val placeAt = offsetMs ?: drop?.second?.takeIf { drop.first == targetTrackId }
@@ -1660,7 +1668,7 @@ class EditorViewModel(
     /** Adds a new video track (overlay track when a base track exists). */
     fun addVideoTrack() {
         val project = currentProject ?: return
-        val name = "Video ${project.videoTracks.size + 1}"
+        val name = "Layer ${project.videoTracks.size + 1}"
         publish(project.addVideoTrack(VideoTrack(project.videoTracks.size + 1, name)))
     }
 
@@ -1734,11 +1742,20 @@ class EditorViewModel(
         run {
             val project = currentProject ?: return@run
             val drop = _selectedVideoDropPoint.value
-            val targetTrackId = trackId
+            val requestedTrackId = trackId
                 ?: drop?.first
                 ?: _selectedVideoTrackId.value
                 ?: project.baseVideoTrack?.id
                 ?: project.videoTracks.firstOrNull()?.id
+            // The "+" of an AUDIO lane may be used to import a video (and
+            // vice versa): map to the paired lane — A/V pairs are adjacent
+            val targetTrackId = if (requestedTrackId != null && project.findVideoTrack(requestedTrackId) != null) {
+                requestedTrackId
+            } else {
+                requestedTrackId?.let { project.pairedVideoTrackIdFor(it) }
+                    ?: project.baseVideoTrack?.id
+                    ?: project.videoTracks.firstOrNull()?.id
+            }
             val placeAt = offsetMs ?: drop?.second?.takeIf { drop.first == targetTrackId }
             _processingState.value = ProcessingState.Processing(0f, "Importing video...")
 

@@ -741,11 +741,10 @@ private fun ProjectCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // Content badge (derived from the clips, not declared)
-                        val badgeLabel = when {
-                            project.hasVideo && project.hasAudio -> "Audio + Video"
-                            project.hasVideo -> "Video"
-                            else -> "Audio"
-                        }
+                        // In a video project the audio is implied (linked A/V
+                        // layers), so the badge only says "Video"; "Audio" only
+                        // for audio-only projects
+                        val badgeLabel = if (project.hasVideo) "Video" else "Audio"
                         val badgeIsVideo = project.hasVideo
                         androidx.compose.material3.Surface(
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),

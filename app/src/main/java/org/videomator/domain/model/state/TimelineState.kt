@@ -80,6 +80,15 @@ data class TimelineState(
         const val MIN_GRID_DP = 40f
 
         /**
+         * Cap for the snap grid while DRAGGING a clip with the finger: at low
+         * zoom the adaptive grid is coarse (whole seconds), which would make
+         * drags jump in big steps. Dragging snaps at most every 100 ms
+         * (effectively fluid at low zoom, exact at high zoom); clip edges,
+         * playhead and origin still snap magnetically.
+         */
+        const val DRAG_SNAP_MAX_GRID_MS = 100L
+
+        /**
          * Picks the smallest grid step whose on-screen width at [zoom] is at
          * least [MIN_GRID_DP] dp: the snap grid follows the zoom level exactly
          * like the ruler ticks do, so there is always a sensible snap target.

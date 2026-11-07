@@ -194,6 +194,22 @@ class LinkedAudioVideoTest {
     }
 
     @Test
+    fun `moveVideoClipLinked to the left keeps the shadow in sync`() {
+        // Simulate the user dragging the video clip LEFT (from 2000 toward 0)
+        val p = projectWithPair().let { base ->
+            base.moveVideoClipLinked(1, 1, "v1", 2000) // first drag it right to 2000
+        }
+        assertEquals(2000L, p.findVideoClip("v1")!!.second.offsetMs)
+        val moved = p.moveVideoClipLinked(1, 1, "v1", 300)
+        assertEquals(300L, moved.findVideoClip("v1")!!.second.offsetMs)
+        assertEquals(300L, moved.findClip("a1")!!.second.offsetMs)
+        // all the way to the origin
+        val toOrigin = p.moveVideoClipLinked(1, 1, "v1", 0)
+        assertEquals(0L, toOrigin.findVideoClip("v1")!!.second.offsetMs)
+        assertEquals(0L, toOrigin.findClip("a1")!!.second.offsetMs)
+    }
+
+    @Test
     fun `moveVideoClipLinked works when the video has no audio shadow`() {
         val p = Project(
             tracks = listOf(Track(1)),

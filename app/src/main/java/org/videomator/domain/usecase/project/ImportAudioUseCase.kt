@@ -138,7 +138,7 @@ class ImportAudioUseCase(
                 targetProject.tracks.firstOrNull() ?: run {
                     val newTrack = Track(
                         id = targetProject.tracks.size + 1,
-                        name = "Track ${targetProject.tracks.size + 1}",
+                        name = "Layer ${targetProject.tracks.size + 1}",
                     )
                     targetProject = targetProject.addTrack(newTrack)
                     newTrack

@@ -403,6 +403,17 @@ fun VideoTimelineArea(
     // +1 row: the "add layer" row at the bottom of the lanes
     val lanesHeight = (trackHeight.value * (videoCount + audioCount + 1).coerceAtLeast(1)).dp
     val laneHeightPx = with(density) { trackHeight.toPx() }
+    // Lanes are interleaved in A/V pairs: video track i sits directly above
+    // audio track i, so a linked pair occupies two ADJACENT layers (shown as
+    // Layer 2i+1 / Layer 2i+2). laneItems = (isVideoLane, index in its list)
+    val laneItems = buildList {
+        val n = maxOf(videoCount, audioCount)
+        for (i in 0 until n) {
+            if (i < videoCount) add(true to i)
+            if (i < audioCount) add(false to i)
+        }
+    }
+    val laneCount = laneItems.size
     // Linked A/V pairs: video clips with an audio layer, audio clips linked to a video
     val shadowedVideoClipIds = project.linkedVideoClipIds
     val linkedAudioClipIds = project.allClips.filter { it.linkedVideoClipId != null }
@@ -431,22 +442,71 @@ fun VideoTimelineArea(
         hScroll.animateScrollTo(targetPx.coerceAtLeast(0))
     }
 
-    fun snap(t: Long): Long {
+    fun snap(t: Long, excludeClipIds: Set<String> = emptySet(), maxGridMs: Long = timelineState.gridSizeMs): Long {
         if (!timelineState.snapToGrid) return t
-        // Snap to clip edges, playhead and origin when close, else to the grid
+        // Snap to clip edges, playhead and origin when close, else to the grid.
+        // The dragged clip's OWN edges (and those of its linked A/V
+        // counterpart, same position) are excluded: a clip must not snap to
+        // itself (it would feel stuck).
         val edges = buildList {
             add(0L)
             add(viewModel.playheadMs.value) // read without subscribing (no recomposition)
-            project.allClips.forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
-            project.allVideoClips.forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
+            project.allClips.forEach {
+                if (it.id !in excludeClipIds) { add(it.timelineStartMs); add(it.timelineEndMs) }
+            }
+            project.allVideoClips.forEach {
+                if (it.id !in excludeClipIds) { add(it.timelineStartMs); add(it.timelineEndMs) }
+            }
         }
         val thresholdMs = (12f * density.density) / pxPerMs
         val nearest = edges.minByOrNull { kotlin.math.abs(it - t) }
         if (nearest != null && kotlin.math.abs(nearest - t) <= thresholdMs) return nearest
-        if (timelineState.gridSizeMs > 0) {
-            return (t.toDouble() / timelineState.gridSizeMs).roundToInt() * timelineState.gridSizeMs
+        val grid = timelineState.gridSizeMs.coerceAtMost(maxGridMs)
+        if (grid > 0) {
+            return (t.toDouble() / grid).roundToInt() * grid
         }
         return t
+    }
+
+    /** Lane position (0-based) under a drag position (yPx = top edge of the lane). */
+    fun lanePosAt(yPx: Float): Int =
+        ((yPx + laneHeightPx / 2) / laneHeightPx).toInt().coerceIn(0, laneCount - 1)
+
+    /** Position of the nearest lane of the given kind (video/audio) to [pos]. */
+    fun nearestLanePos(pos: Int, video: Boolean): Int {
+        var best = pos.coerceIn(0, laneCount - 1)
+        var bestDist = Int.MAX_VALUE
+        laneItems.forEachIndexed { p, (isVideo, _) ->
+            if (isVideo == video) {
+                val d = kotlin.math.abs(p - pos)
+                if (d < bestDist) { bestDist = d; best = p }
+            }
+        }
+        return best
+    }
+
+    /** Video track index under a drag position (nearest VIDEO lane). */
+    fun videoLaneAt(yPx: Float): Int =
+        laneItems[nearestLanePos(lanePosAt(yPx), true)].second
+
+    /** Audio track index under a drag position (nearest AUDIO lane). */
+    fun audioLaneAt(yPx: Float): Int =
+        laneItems[nearestLanePos(lanePosAt(yPx), false)].second
+
+    /**
+     * Snapped timeline position of a drag — exactly where the clip will land.
+     * Uses a FINE grid (DRAG_SNAP_MAX_GRID_MS): at low zoom the adaptive grid
+     * is whole seconds and would make dragging jump in coarse steps.
+     */
+    fun dragSnapX(xMs: Float, clipId: String): Long {
+        val linkedId = project.findAudioShadowOf(clipId)?.second?.id
+            ?: project.findLinkedVideoOf(clipId)?.second?.id
+        val excluded = setOfNotNull(clipId, linkedId)
+        return snap(
+            xMs.toLong(),
+            excludeClipIds = excluded,
+            maxGridMs = TimelineState.DRAG_SNAP_MAX_GRID_MS,
+        ).coerceAtLeast(0)
     }
 
     fun endVideoClipDrag() {
@@ -456,11 +516,14 @@ fun VideoTimelineArea(
         // ds.yPx is the TOP edge of the dragged lane: the finger sits around
         // the lane center (yPx + h/2), so the target lane is the floor of the
         // center position — a drag must cross half a lane to change layer.
-        val targetLane = ((ds.yPx + laneHeightPx / 2) / laneHeightPx)
-            .toInt()
-            .coerceIn(0, project.videoTracks.lastIndex)
+        val targetLane = videoLaneAt(ds.yPx)
         val targetTrackId = project.videoTracks[targetLane].id
-        val targetOffset = snap(ds.xMs.toLong()).coerceAtLeast(0)
+        val targetOffset = dragSnapX(ds.xMs, ds.clip.id)
+        android.util.Log.d(
+            "DragDebug",
+            "video END clip=${ds.clip.id.take(8)} from=${ds.fromTrackId} lane=$targetLane track=$targetTrackId " +
+                "xMs=${ds.xMs.toLong()} snap=$targetOffset clipOff=${ds.clip.offsetMs} yPx=${ds.yPx.toLong()}",
+        )
         if (targetTrackId == ds.fromTrackId && targetOffset == ds.clip.offsetMs) return
         viewModel.moveVideoClipToTrack(ds.fromTrackId, targetTrackId, ds.clip.id, targetOffset)
     }
@@ -471,10 +534,14 @@ fun VideoTimelineArea(
         if (project.tracks.isEmpty()) return
         // Audio lanes start BELOW the video lanes: subtract the video lane
         // count to get the audio lane index.
-        val targetLane = (((ds.yPx + laneHeightPx / 2) / laneHeightPx).toInt() - videoCount)
-            .coerceIn(0, project.tracks.lastIndex)
+        val targetLane = audioLaneAt(ds.yPx)
         val targetTrackId = project.tracks[targetLane].id
-        val targetOffset = snap(ds.xMs.toLong()).coerceAtLeast(0)
+        val targetOffset = dragSnapX(ds.xMs, ds.clip.id)
+        android.util.Log.d(
+            "DragDebug",
+            "audio END clip=${ds.clip.id.take(8)} from=${ds.fromTrackId} lane=$targetLane track=$targetTrackId " +
+                "xMs=${ds.xMs.toLong()} snap=$targetOffset clipOff=${ds.clip.offsetMs} yPx=${ds.yPx.toLong()}",
+        )
         if (targetTrackId == ds.fromTrackId && targetOffset == ds.clip.offsetMs) return
         viewModel.moveClipToTrack(ds.fromTrackId, targetTrackId, ds.clip.id, targetOffset)
     }
@@ -508,35 +575,40 @@ fun VideoTimelineArea(
         }
 
         Row(modifier = Modifier.fillMaxSize()) {
-            // Track headers (video lanes first, then audio lanes)
+            // Track headers in lane order (interleaved A/V pairs)
             Column(
                 modifier = Modifier
                     .width(headerWidth)
                     .fillMaxHeight()
                     .verticalScroll(vScroll)
             ) {
-                project.videoTracks.forEach { track ->
-                    VideoTrackHeader(
-                        track = track,
-                        selected = track.id == selectedVideoTrackId,
-                        height = trackHeight,
-                        onToggleMute = { viewModel.toggleVideoTrackMute(track.id) },
-                        onSelect = { viewModel.selectVideoTrack(track.id) },
-                        onRemove = { viewModel.removeVideoTrack(track.id) },
-                    )
-                }
-                project.tracks.forEach { track ->
-                    TrackHeader(
-                        track = track,
-                        selected = track.id == selectedTrackId,
-                        height = trackHeight,
-                        onToggleMute = { viewModel.toggleTrackMute(track.id) },
-                        onToggleSolo = { viewModel.toggleTrackSolo(track.id) },
-                        onSelect = { viewModel.selectTrack(track.id) },
-                        onRemove = { viewModel.removeTrack(track.id) },
-                        onVolumeChange = { viewModel.setTrackVolume(track.id, it) },
-                        onLongPress = { onTrackLongPress(track.id) },
-                    )
+                laneItems.forEachIndexed { pos, (isVideo, idx) ->
+                    if (isVideo) {
+                        val track = project.videoTracks[idx]
+                        VideoTrackHeader(
+                            track = track,
+                            displayName = laneDisplayName(track.name, pos),
+                            selected = track.id == selectedVideoTrackId,
+                            height = trackHeight,
+                            onToggleMute = { viewModel.toggleVideoTrackMute(track.id) },
+                            onSelect = { viewModel.selectVideoTrack(track.id) },
+                            onRemove = { viewModel.removeVideoTrack(track.id) },
+                        )
+                    } else {
+                        val track = project.tracks[idx]
+                        TrackHeader(
+                            track = track,
+                            displayName = laneDisplayName(track.name, pos),
+                            selected = track.id == selectedTrackId,
+                            height = trackHeight,
+                            onToggleMute = { viewModel.toggleTrackMute(track.id) },
+                            onToggleSolo = { viewModel.toggleTrackSolo(track.id) },
+                            onSelect = { viewModel.selectTrack(track.id) },
+                            onRemove = { viewModel.removeTrack(track.id) },
+                            onVolumeChange = { viewModel.setTrackVolume(track.id, it) },
+                            onLongPress = { onTrackLongPress(track.id) },
+                        )
+                    }
                 }
                 // Header cell aligned with the "add layer" row
                 Box(
@@ -566,107 +638,130 @@ fun VideoTimelineArea(
                         // (video lane -> video drop point, audio lane -> audio)
                         .pointerInput(pxPerMs) {
                             detectTapGestures { offset ->
-                                if (videoCount + audioCount == 0) {
+                                if (laneCount == 0) {
                                     onEmptyTap()
                                 } else {
-                                    val lane = (offset.y / laneHeightPx).toInt()
-                                        .coerceIn(0, videoCount + audioCount - 1)
+                                    val pos = (offset.y / laneHeightPx).toInt()
+                                        .coerceIn(0, laneCount - 1)
+                                    val (isVideo, idx) = laneItems[pos]
                                     val ms = snap((offset.x / pxPerMs).toLong().coerceAtLeast(0))
-                                    if (lane < videoCount) {
-                                        onVideoLaneTap(project.videoTracks[lane].id, ms)
+                                    if (isVideo) {
+                                        onVideoLaneTap(project.videoTracks[idx].id, ms)
                                     } else {
-                                        onAudioLaneTap(project.tracks[lane - videoCount].id, ms)
+                                        onAudioLaneTap(project.tracks[idx].id, ms)
                                     }
                                 }
                             }
                         }
                 ) {
                     Column {
-                        // Video lanes
-                        project.videoTracks.forEachIndexed { laneIndex, track ->
-                            VideoTrackLane(
-                                track = track,
-                                laneHeightPx = laneHeightPx,
-                                viewModel = viewModel,
-                                dpPerMs = dpPerMs,
-                                pxPerMs = pxPerMs,
-                                height = trackHeight,
-                                snapEnabled = timelineState.snapToGrid,
-                                gridSizeMs = timelineState.gridSizeMs,
-                                selectedClipIds = selectedVideoClipIds,
-                                linkedVideoClipIds = shadowedVideoClipIds,
-                                dropPointMs = selectedVideoDropPoint
-                                    ?.takeIf { it.first == track.id }?.second,
-                                onImportAt = onImportVideoAt,
-                                onClipTap = onVideoClipTap,
-                                onClipSelect = { viewModel.selectVideoClip(it, false) },
-                                onClipDragStart = { clip ->
-                                    videoDrag = VideoClipDragState(
-                                        clip = clip,
-                                        fromTrackId = track.id,
-                                        color = track.color,
-                                        xMs = clip.offsetMs.toFloat(),
-                                        yPx = laneIndex * laneHeightPx,
-                                    )
-                                },
-                                onClipDragUpdate = { dxMs, dyPx ->
-                                    videoDrag = videoDrag?.let { ds ->
-                                        ds.copy(
-                                            xMs = (ds.xMs + dxMs).coerceAtLeast(0f),
-                                            yPx = (ds.yPx + dyPx).coerceIn(
-                                                -laneHeightPx / 2f,
-                                                laneHeightPx * (videoCount - 0.5f),
-                                            ),
+                        // Lanes in interleaved A/V pair order (video track i
+                        // directly above audio track i)
+                        laneItems.forEachIndexed { pos, (isVideo, idx) ->
+                            if (isVideo) {
+                                val track = project.videoTracks[idx]
+                                VideoTrackLane(
+                                    track = track,
+                                    laneHeightPx = laneHeightPx,
+                                    viewModel = viewModel,
+                                    dpPerMs = dpPerMs,
+                                    pxPerMs = pxPerMs,
+                                    height = trackHeight,
+                                    snapEnabled = timelineState.snapToGrid,
+                                    gridSizeMs = timelineState.gridSizeMs,
+                                    selectedClipIds = selectedVideoClipIds,
+                                    linkedVideoClipIds = shadowedVideoClipIds,
+                                    dropPointMs = selectedVideoDropPoint
+                                        ?.takeIf { it.first == track.id }?.second,
+                                    onImportAt = onImportVideoAt,
+                                    onClipTap = onVideoClipTap,
+                                    onClipSelect = { viewModel.selectVideoClip(it, false) },
+                                    onClipDragStart = { clip ->
+                                        android.util.Log.d(
+                                            "DragDebug",
+                                            "video START clip=${clip.id.take(8)} track=${track.id} off=${clip.offsetMs}",
                                         )
-                                    }
-                                },
-                                onClipDragEnd = { endVideoClipDrag() },
-                                onClipDragCancel = { videoDrag = null },
-                            )
-                        }
-
-                        // Audio lanes (music / voiceover under the video)
-                        project.tracks.forEachIndexed { laneIndex, track ->
-                            TrackLane(
-                                track = track,
-                                laneIndex = videoCount + laneIndex,
-                                laneHeightPx = laneHeightPx,
-                                viewModel = viewModel,
-                                dpPerMs = dpPerMs,
-                                pxPerMs = pxPerMs,
-                                height = trackHeight,
-                                snapEnabled = timelineState.snapToGrid,
-                                gridSizeMs = timelineState.gridSizeMs,
-                                selectedClipIds = selectedClipIds,
-                                linkedAudioClipIds = linkedAudioClipIds,
-                                dropPointMs = selectedDropPoint
-                                    ?.takeIf { it.first == track.id }?.second,
-                                onImportAt = onImportAudioAt,
-                                onClipTap = onAudioClipTap,
-                                onClipSelect = { viewModel.selectClip(it, false) },
-                                onClipDragStart = { clip ->
-                                    audioDrag = ClipDragState(
-                                        clip = clip,
-                                        fromTrackId = track.id,
-                                        color = track.color,
-                                        xMs = clip.offsetMs.toFloat(),
-                                        yPx = (videoCount + laneIndex) * laneHeightPx,
-                                    )
-                                },
-                                onClipDragUpdate = { dxMs, dyPx ->
-                                    audioDrag = audioDrag?.let { ds ->
-                                        ds.copy(
-                                            xMs = (ds.xMs + dxMs).coerceAtLeast(0f),
-                                            yPx = (ds.yPx + dyPx).coerceIn(
-                                                videoCount * laneHeightPx - laneHeightPx / 2f,
-                                                laneHeightPx * (videoCount + audioCount - 0.5f),
-                                            ),
+                                        videoDrag = VideoClipDragState(
+                                            clip = clip,
+                                            fromTrackId = track.id,
+                                            color = track.color,
+                                            xMs = clip.offsetMs.toFloat(),
+                                            yPx = pos * laneHeightPx,
                                         )
-                                    }
-                                },
-                                onClipDragEnd = { endAudioClipDrag() },
-                                onClipDragCancel = { audioDrag = null },
-                            )
+                                    },
+                                    onClipDragUpdate = { dxMs, dyPx ->
+                                        videoDrag = videoDrag?.let { ds ->
+                                            ds.copy(
+                                                xMs = (ds.xMs + dxMs).coerceAtLeast(0f),
+                                                yPx = (ds.yPx + dyPx).coerceIn(
+                                                    -laneHeightPx / 2f,
+                                                    laneHeightPx * (laneCount - 0.5f),
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    onClipDragEnd = { endVideoClipDrag() },
+                                    onClipDragCancel = {
+                                        android.util.Log.d(
+                                            "DragDebug",
+                                            "video CANCEL clip=${videoDrag?.clip?.id?.take(8)} xMs=${videoDrag?.xMs?.toLong()}",
+                                        )
+                                        videoDrag = null
+                                    },
+                                )
+                            } else {
+                                val track = project.tracks[idx]
+                                TrackLane(
+                                    track = track,
+                                    laneIndex = pos,
+                                    laneHeightPx = laneHeightPx,
+                                    viewModel = viewModel,
+                                    dpPerMs = dpPerMs,
+                                    pxPerMs = pxPerMs,
+                                    height = trackHeight,
+                                    snapEnabled = timelineState.snapToGrid,
+                                    gridSizeMs = timelineState.gridSizeMs,
+                                    selectedClipIds = selectedClipIds,
+                                    linkedAudioClipIds = linkedAudioClipIds,
+                                    dropPointMs = selectedDropPoint
+                                        ?.takeIf { it.first == track.id }?.second,
+                                    onImportAt = onImportAudioAt,
+                                    onClipTap = onAudioClipTap,
+                                    onClipSelect = { viewModel.selectClip(it, false) },
+                                    onClipDragStart = { clip ->
+                                        android.util.Log.d(
+                                            "DragDebug",
+                                            "audio START clip=${clip.id.take(8)} track=${track.id} off=${clip.offsetMs}",
+                                        )
+                                        audioDrag = ClipDragState(
+                                            clip = clip,
+                                            fromTrackId = track.id,
+                                            color = track.color,
+                                            xMs = clip.offsetMs.toFloat(),
+                                            yPx = pos * laneHeightPx,
+                                        )
+                                    },
+                                    onClipDragUpdate = { dxMs, dyPx ->
+                                        audioDrag = audioDrag?.let { ds ->
+                                            ds.copy(
+                                                xMs = (ds.xMs + dxMs).coerceAtLeast(0f),
+                                                yPx = (ds.yPx + dyPx).coerceIn(
+                                                    -laneHeightPx / 2f,
+                                                    laneHeightPx * (laneCount - 0.5f),
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    onClipDragEnd = { endAudioClipDrag() },
+                                    onClipDragCancel = {
+                                        android.util.Log.d(
+                                            "DragDebug",
+                                            "audio CANCEL clip=${audioDrag?.clip?.id?.take(8)} xMs=${audioDrag?.xMs?.toLong()}",
+                                        )
+                                        audioDrag = null
+                                    },
+                                )
+                            }
                         }
 
                         // "Add layer" row at the bottom: appends a new video
@@ -715,14 +810,18 @@ fun VideoTimelineArea(
                         viewportWidthPx = viewportWidthPx,
                     )
 
-                    // Ghost of a video clip being dragged across layers
+                    // Ghost of a video clip being dragged across layers — drawn
+                    // at the SNAPPED position and target lane, exactly where the
+                    // clip will land on release (what you see is what you get)
                     videoDrag?.let { ds ->
                         val ghostWidth = (ds.clip.timelineDurationMs * dpPerMs).dp
+                        val ghostX = dragSnapX(ds.xMs, ds.clip.id)
+                        val ghostY = nearestLanePos(lanePosAt(ds.yPx), true) * laneHeightPx
                         Box(
                             modifier = Modifier
                                 .offset(
-                                    x = (ds.xMs * dpPerMs).dp,
-                                    y = with(density) { ds.yPx.toDp() },
+                                    x = (ghostX * dpPerMs).dp,
+                                    y = with(density) { ghostY.toDp() },
                                 )
                                 .width(ghostWidth.coerceAtLeast(6.dp))
                                 .height(trackHeight - 8.dp)
@@ -741,14 +840,17 @@ fun VideoTimelineArea(
                         }
                     }
 
-                    // Ghost of an audio clip being dragged
+                    // Ghost of an audio clip being dragged — snapped position
+                    // and target lane, exactly where it will land on release
                     audioDrag?.let { ds ->
                         val ghostWidth = (ds.clip.timelineDurationMs * dpPerMs).dp
+                        val ghostX = dragSnapX(ds.xMs, ds.clip.id)
+                        val ghostY = nearestLanePos(lanePosAt(ds.yPx), false) * laneHeightPx
                         Box(
                             modifier = Modifier
                                 .offset(
-                                    x = (ds.xMs * dpPerMs).dp,
-                                    y = with(density) { ds.yPx.toDp() },
+                                    x = (ghostX * dpPerMs).dp,
+                                    y = with(density) { ghostY.toDp() },
                                 )
                                 .width(ghostWidth.coerceAtLeast(6.dp))
                                 .height(trackHeight - 8.dp)
@@ -791,6 +893,7 @@ fun VideoTimelineArea(
 @Composable
 private fun VideoTrackHeader(
     track: VideoTrack,
+    displayName: String,
     selected: Boolean,
     height: Dp,
     onToggleMute: () -> Unit,
@@ -809,7 +912,7 @@ private fun VideoTrackHeader(
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            track.name,
+            displayName,
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
             maxLines = 1,
@@ -1092,6 +1195,7 @@ private fun VideoClipBlock(
             TrimHandle(
                 modifier = Modifier.align(Alignment.CenterStart),
                 pxPerMs = pxPerMs,
+                tag = "video " + clip.id.take(8) + " L",
                 onDrag = { dxMs ->
                     val speed = clip.speed.coerceAtLeast(0.05f)
                     var dt = dxMs
@@ -1111,6 +1215,7 @@ private fun VideoClipBlock(
             TrimHandle(
                 modifier = Modifier.align(Alignment.CenterEnd),
                 pxPerMs = pxPerMs,
+                tag = "video " + clip.id.take(8) + " R",
                 onDrag = { dxMs ->
                     val speed = clip.speed.coerceAtLeast(0.05f)
                     var dt = dxMs

@@ -21,7 +21,7 @@ import java.util.UUID
  */
 data class Track(
     val id: Int,
-    val name: String = "Track $id",
+    val name: String = "Layer $id",
     val clips: MutableList<TrackClip> = mutableListOf(),
     var volume: Float = 1.0f,
     var pan: Float = 0.0f,

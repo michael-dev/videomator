@@ -127,7 +127,7 @@ class ImportVideoUseCase(
             val track = targetTrack ?: run {
                 val newTrack = VideoTrack(
                     id = targetProject.videoTracks.size + 1,
-                    name = "Video ${targetProject.videoTracks.size + 1}",
+                    name = "Layer ${targetProject.videoTracks.size + 1}",
                     isOverlay = targetProject.videoTracks.isNotEmpty(),
                 )
                 // Keep the project WITH the new track, otherwise the clip

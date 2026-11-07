@@ -22,7 +22,7 @@ import java.util.UUID
  */
 data class VideoTrack(
     val id: Int,
-    val name: String = "Video $id",
+    val name: String = "Layer $id",
     val clips: MutableList<VideoClip> = mutableListOf(),
     var isMuted: Boolean = false,
     var isSelected: Boolean = false,

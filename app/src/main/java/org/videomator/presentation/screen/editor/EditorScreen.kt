@@ -1138,7 +1138,7 @@ internal fun EditToolbar(
             TextButton(onClick = onAddTrack, contentPadding = PaddingValues(horizontal = 8.dp)) {
                 Icon(Icons.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(2.dp))
-                Text("Track")
+                Text("Audio")
             }
             // Video projects: add an overlay (PiP) video track
             if (onAddVideoTrack != null) {
@@ -1234,6 +1234,18 @@ internal fun AssistChip(text: String, onClick: () -> Unit, enabled: Boolean = tr
 // ==========================================================================
 
 /** State of a cross-track clip drag (long-press and drag). */
+/** Default lane names (legacy "Track N"/"Audio N"/"Video N" or "Layer N"). */
+internal val DEFAULT_LANE_NAME_REGEX = Regex("(Video|Audio|Track|Layer) \\d+")
+
+/**
+ * Display name of a lane at position [pos] (0-based): default-named lanes are
+ * numbered neutrally in display order ("Layer 1", "Layer 2", ...) — the app
+ * must not presume the content type the user will load; custom names set by
+ * the user are kept as-is.
+ */
+internal fun laneDisplayName(name: String, pos: Int): String =
+    if (name.matches(DEFAULT_LANE_NAME_REGEX)) "Layer ${pos + 1}" else name
+
 internal data class ClipDragState(
     val clip: TrackClip,
     val fromTrackId: Int,
@@ -1306,23 +1318,50 @@ private fun TimelineArea(
         hScroll.animateScrollTo(targetPx.coerceAtLeast(0))
     }
 
-    fun snap(t: Long): Long {
+    fun snap(t: Long, excludeClipIds: Set<String> = emptySet(), maxGridMs: Long = timelineState.gridSizeMs): Long {
         if (!timelineState.snapToGrid) return t
         // Pro behavior: snap to clip edges, playhead and origin when close,
-        // otherwise to the adaptive grid
+        // otherwise to the adaptive grid. The dragged clip's OWN edges (and
+        // those of its linked A/V counterpart, same position) are excluded:
+        // a clip must not snap to itself (it would feel stuck).
         val edges = buildList {
             add(0L)
             add(viewModel.playheadMs.value) // read without subscribing (no recomposition)
-            project.allClips.forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
-            project.allVideoClips.forEach { add(it.timelineStartMs); add(it.timelineEndMs) }
+            project.allClips.forEach {
+                if (it.id !in excludeClipIds) { add(it.timelineStartMs); add(it.timelineEndMs) }
+            }
+            project.allVideoClips.forEach {
+                if (it.id !in excludeClipIds) { add(it.timelineStartMs); add(it.timelineEndMs) }
+            }
         }
         val thresholdMs = (12f * density.density) / pxPerMs
         val nearest = edges.minByOrNull { kotlin.math.abs(it - t) }
         if (nearest != null && kotlin.math.abs(nearest - t) <= thresholdMs) return nearest
-        if (timelineState.gridSizeMs > 0) {
-            return (t.toDouble() / timelineState.gridSizeMs).roundToInt() * timelineState.gridSizeMs
+        val grid = timelineState.gridSizeMs.coerceAtMost(maxGridMs)
+        if (grid > 0) {
+            return (t.toDouble() / grid).roundToInt() * grid
         }
         return t
+    }
+
+    /** Lane under a drag position (yPx = top edge of the dragged lane). */
+    fun laneAt(yPx: Float): Int =
+        ((yPx + laneHeightPx / 2) / laneHeightPx).toInt().coerceIn(0, project.tracks.lastIndex)
+
+    /**
+     * Snapped timeline position of a drag — exactly where the clip will land.
+     * Uses a FINE grid (DRAG_SNAP_MAX_GRID_MS): at low zoom the adaptive grid
+     * is whole seconds and would make dragging jump in coarse steps.
+     */
+    fun dragSnapX(ds: ClipDragState): Long {
+        // Exclude the dragged clip and its linked A/V counterpart (same edges)
+        val linkedId = project.findLinkedVideoOf(ds.clip.id)?.second?.id
+        val excluded = setOfNotNull(ds.clip.id, linkedId)
+        return snap(
+            ds.xMs.toLong(),
+            excludeClipIds = excluded,
+            maxGridMs = TimelineState.DRAG_SNAP_MAX_GRID_MS,
+        ).coerceAtLeast(0)
     }
 
     fun endClipDrag() {
@@ -1332,11 +1371,14 @@ private fun TimelineArea(
         // ds.yPx is the TOP edge of the dragged lane: the target lane is the
         // floor of the lane-center position, so a drag must cross half a lane
         // to change layer (a purely horizontal drag stays on the same lane).
-        val targetLane = ((ds.yPx + laneHeightPx / 2) / laneHeightPx)
-            .toInt()
-            .coerceIn(0, project.tracks.lastIndex)
+        val targetLane = laneAt(ds.yPx)
         val targetTrackId = project.tracks[targetLane].id
-        val targetOffset = snap(ds.xMs.toLong()).coerceAtLeast(0)
+        val targetOffset = dragSnapX(ds)
+        android.util.Log.d(
+            "DragDebug",
+            "audio END clip=${ds.clip.id.take(8)} from=${ds.fromTrackId} lane=$targetLane track=$targetTrackId " +
+                "xMs=${ds.xMs.toLong()} snap=$targetOffset clipOff=${ds.clip.offsetMs} yPx=${ds.yPx.toLong()}",
+        )
         // Long-press without movement: nothing to commit.
         if (targetTrackId == ds.fromTrackId && targetOffset == ds.clip.offsetMs) return
         viewModel.moveClipToTrack(ds.fromTrackId, targetTrackId, ds.clip.id, targetOffset)
@@ -1378,9 +1420,10 @@ private fun TimelineArea(
                     .fillMaxHeight()
                     .verticalScroll(vScroll)
             ) {
-                project.tracks.forEach { track ->
+                project.tracks.forEachIndexed { pos, track ->
                     TrackHeader(
                         track = track,
+                        displayName = laneDisplayName(track.name, pos),
                         selected = track.id == selectedTrackId,
                         height = trackHeight,
                         onToggleMute = { viewModel.toggleTrackMute(track.id) },
@@ -1488,6 +1531,10 @@ private fun TimelineArea(
                                 onClipTap = onClipTap,
                                 onClipSelect = { clipId -> viewModel.selectClip(clipId, false) },
                                 onClipDragStart = { clip ->
+                                    android.util.Log.d(
+                                        "DragDebug",
+                                        "audio START clip=${clip.id.take(8)} track=${track.id} off=${clip.offsetMs}",
+                                    )
                                     dragState = ClipDragState(
                                         clip = clip,
                                         fromTrackId = track.id,
@@ -1508,7 +1555,13 @@ private fun TimelineArea(
                                     }
                                 },
                                 onClipDragEnd = { endClipDrag() },
-                                onClipDragCancel = { dragState = null },
+                                onClipDragCancel = {
+                                    android.util.Log.d(
+                                        "DragDebug",
+                                        "audio CANCEL clip=${dragState?.clip?.id?.take(8)} xMs=${dragState?.xMs?.toLong()}",
+                                    )
+                                    dragState = null
+                                },
                             )
                         }
 
@@ -1547,14 +1600,18 @@ private fun TimelineArea(
                         viewportWidthPx = viewportWidthPx,
                     )
 
-                    // Ghost of a clip being dragged across layers
+                    // Ghost of a clip being dragged across layers — drawn at
+                    // the SNAPPED position and target lane, i.e. exactly where
+                    // the clip will land on release (what you see is what you get)
                     dragState?.let { ds ->
                         val ghostWidth = (ds.clip.timelineDurationMs * dpPerMs).dp
+                        val ghostX = dragSnapX(ds)
+                        val ghostY = laneAt(ds.yPx) * laneHeightPx
                         Box(
                             modifier = Modifier
                                 .offset(
-                                    x = (ds.xMs * dpPerMs).dp,
-                                    y = with(density) { ds.yPx.toDp() },
+                                    x = (ghostX * dpPerMs).dp,
+                                    y = with(density) { ghostY.toDp() },
                                 )
                                 .width(ghostWidth.coerceAtLeast(6.dp))
                                 .height(trackHeight - 8.dp)
@@ -1816,6 +1873,7 @@ internal fun PlayheadLine(
 @Composable
 internal fun TrackHeader(
     track: Track,
+    displayName: String = track.name,
     selected: Boolean,
     height: Dp,
     onToggleMute: () -> Unit,
@@ -1841,7 +1899,7 @@ internal fun TrackHeader(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
-            track.name,
+            displayName,
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
             maxLines = 1,
@@ -2216,6 +2274,7 @@ internal fun ClipBlock(
             TrimHandle(
                 modifier = Modifier.align(Alignment.CenterStart),
                 pxPerMs = pxPerMs,
+                tag = "audio " + clip.id.take(8) + " L",
                 onDrag = { dxMs ->
                     val speed = clip.speed.coerceAtLeast(0.05f)
                     var dt = dxMs
@@ -2237,6 +2296,7 @@ internal fun ClipBlock(
             TrimHandle(
                 modifier = Modifier.align(Alignment.CenterEnd),
                 pxPerMs = pxPerMs,
+                tag = "audio " + clip.id.take(8) + " R",
                 onDrag = { dxMs ->
                     val speed = clip.speed.coerceAtLeast(0.05f)
                     var dt = dxMs
@@ -2261,6 +2321,7 @@ internal fun TrimHandle(
     pxPerMs: Float,
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
+    tag: String = "",
 ) {
     Box(
         modifier = modifier
@@ -2270,8 +2331,14 @@ internal fun TrimHandle(
             .pointerInput(Unit) {
                 var lastX = 0f
                 detectDragGestures(
-                    onDragStart = { lastX = it.x },
-                    onDragEnd = { onDragEnd() }
+                    onDragStart = {
+                        lastX = it.x
+                        android.util.Log.d("DragDebug", "TRIM START $tag")
+                    },
+                    onDragEnd = {
+                        android.util.Log.d("DragDebug", "TRIM END $tag")
+                        onDragEnd()
+                    }
                 ) { change, _ ->
                     change.consume()
                     val dxMs = (change.position.x - lastX) / pxPerMs

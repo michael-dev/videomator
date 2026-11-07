@@ -41,8 +41,8 @@ data class Project(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "Untitled Project",
     val tracks: List<Track> = listOf(
-        Track(1, "Track 1"),
-        Track(2, "Track 2"),
+        Track(1, "Layer 1"),
+        Track(2, "Layer 2"),
     ),
     val videoTracks: List<VideoTrack> = emptyList(),
     var resolution: VideoResolution? = null,
@@ -599,7 +599,7 @@ object ProjectFactory {
     ): Project {
         val track = Track(
             id = 1,
-            name = "Track 1",
+            name = "Layer 1",
             clips = mutableListOf(
                 TrackClip(
                     id = UUID.randomUUID().toString(),
@@ -622,7 +622,7 @@ object ProjectFactory {
         name: String = "Multi-Track Project",
         trackCount: Int = 4,
     ): Project {
-        val tracks = (1..trackCount).map { Track(it, "Track $it") }
+        val tracks = (1..trackCount).map { Track(it, "Layer $it") }
         return Project(
             name = name,
             tracks = tracks,
@@ -640,7 +640,7 @@ object ProjectFactory {
     ): Project {
         return Project(
             name = name,
-            tracks = (1..audioTracks).map { Track(it, "Track $it") },
+            tracks = (1..audioTracks).map { Track(it, "Audio $it") },
         )
     }
 }
