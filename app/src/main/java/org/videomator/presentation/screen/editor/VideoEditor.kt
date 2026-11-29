@@ -1,8 +1,11 @@
 package org.videomator.presentation.screen.editor
 
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import org.videomator.data.engine.video.OverlayPreviewPlayers
 import org.videomator.data.engine.video.VideoPreviewPlayer
 import org.videomator.domain.model.audio.Project
 import org.videomator.domain.model.state.TimelineState
@@ -93,19 +98,24 @@ import kotlin.math.roundToInt
  * The video preview area of the video editor.
  *
  * Shows the base-track clip under the playhead through a platform
- * MediaPlayer attached to a SurfaceView. The player is always muted: the
- * soundtrack is played by the AudioMixerEngine (audio tracks + video clip
- * audio) on a single clock, so preview audio and video never drift.
+ * MediaPlayer attached to a SurfaceView, plus the PiP overlay clips active
+ * at the playhead (video overlays on their own muted TextureView players,
+ * still images as composited bitmaps) scaled/positioned/faded like in the
+ * export. All players are always muted: the soundtrack is played by the
+ * AudioMixerEngine (audio tracks + video clip audio) on a single clock, so
+ * preview audio and video never drift.
  *
  * @param player The shared preview player (from the ViewModel)
  * @param previewStateFlow What to show, derived from the playhead position.
  *   Collected here (not in the parent screen) so that the per-tick preview
  *   updates during playback recompose only this preview, not the whole editor.
+ * @param viewModel Used to load still-image overlay frames.
  */
 @Composable
 fun VideoPreview(
     player: VideoPreviewPlayer,
     previewStateFlow: StateFlow<VideoPreviewState>,
+    viewModel: EditorViewModel,
     pxPerMs: Float = 0.05f,
     onPreviewTap: () -> Unit = {},
     onPreviewScrub: (deltaMs: Long) -> Unit = {},
@@ -117,11 +127,24 @@ fun VideoPreview(
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
+    val density = LocalDensity.current.density
     val surfaceView = remember { SurfaceView(context) }
+    val overlayPlayers = remember { OverlayPreviewPlayers(context) }
     val previewState by previewStateFlow.collectAsState()
     val playerPositionMs by player.positionMs.collectAsState()
     val playheadMs by (playheadMsFlow ?: player.positionMs).collectAsState()
     val playerVideoSize by player.videoSize.collectAsState()
+
+    // Release overlay players when the preview leaves the screen
+    DisposableEffect(Unit) {
+        onDispose { overlayPlayers.releaseAll() }
+    }
+
+    // Drop overlay players whose clip is no longer active at the playhead
+    val overlayClipKey = previewState.overlays.joinToString(",") { it.clipId }
+    LaunchedEffect(overlayClipKey) {
+        overlayPlayers.releaseUnused(overlayClipKey.split(",").filter { it.isNotEmpty() }.toSet())
+    }
 
     // Display (post-rotation) aspect of the clip under the playhead
     val displayRatio = if (previewState.displayWidth > 0 && previewState.displayHeight > 0) {
@@ -196,6 +219,105 @@ fun VideoPreview(
                         if (previewState.flipVertical) scaleY = -1f
                     },
             )
+
+            // PiP overlays active at the playhead, composited over the base
+            // frame in track order (later tracks on top), positioned like in
+            // the export: width = overlayScale * container width, aspect from
+            // the source display size, centered at (posX, posY).
+            previewState.overlays.forEach { ov ->
+                val owDp = containerW * ov.overlayScale
+                val aspect = if (ov.displayWidth > 0 && ov.displayHeight > 0) {
+                    ov.displayWidth.toFloat() / ov.displayHeight
+                } else {
+                    1f
+                }
+                val ohDp = owDp / aspect
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(
+                            x = (ov.posX * containerW - owDp / 2f).dp,
+                            y = (ov.posY * containerH - ohDp / 2f).dp,
+                        )
+                        .size(owDp.dp, ohDp.dp)
+                        .graphicsLayer {
+                            alpha = ov.opacity
+                            if (ov.flipHorizontal) scaleX = -1f
+                            if (ov.flipVertical) scaleY = -1f
+                        },
+                ) {
+                    if (ov.isImage) {
+                        // Still image: decoded once (cached) and composited
+                        val bmp by produceState<Bitmap?>(null, ov.uri, owDp) {
+                            value = viewModel.loadOverlayImage(ov.uri, (owDp * density).toInt())
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp!!.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    } else {
+                        // Video overlay: own muted player on a TextureView
+                        // (TextureView supports alpha for the opacity)
+                        val textureView = remember(ov.clipId) { TextureView(context) }
+                        AndroidView(
+                            factory = { textureView },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        DisposableEffect(textureView, ov.clipId) {
+                            textureView.isOpaque = false
+                            val listener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    st: SurfaceTexture, w: Int, h: Int,
+                                ) {
+                                    overlayPlayers.attach(ov.clipId, Surface(st))
+                                    overlayPlayers.playClip(
+                                        ov.clipId, ov.uri, ov.sourceMs, previewState.isPlaying,
+                                    )
+                                }
+
+                                override fun onSurfaceTextureSizeChanged(
+                                    st: SurfaceTexture, w: Int, h: Int,
+                                ) = Unit
+
+                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                    overlayPlayers.attach(ov.clipId, null)
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                            }
+                            textureView.surfaceTextureListener = listener
+                            onDispose {
+                                textureView.surfaceTextureListener = null
+                                overlayPlayers.release(ov.clipId)
+                            }
+                        }
+                        // Load/switch the clip under this overlay
+                        LaunchedEffect(ov.clipId, ov.uri) {
+                            overlayPlayers.playClip(
+                                ov.clipId, ov.uri, ov.sourceMs, previewState.isPlaying,
+                            )
+                        }
+                        // Scrub while paused: exact frame at the playhead.
+                        // While playing: re-sync only on real drift (same
+                        // 500 ms threshold as the base player).
+                        LaunchedEffect(ov.sourceMs, previewState.isPlaying) {
+                            if (!previewState.isPlaying) {
+                                overlayPlayers.seekTo(ov.clipId, ov.sourceMs)
+                            } else {
+                                val drift = abs(overlayPlayers.positionMs(ov.clipId) - ov.sourceMs)
+                                if (drift > 500L) {
+                                    overlayPlayers.playClip(ov.clipId, ov.uri, ov.sourceMs, true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Attach/detach the rendering surface with its lifecycle

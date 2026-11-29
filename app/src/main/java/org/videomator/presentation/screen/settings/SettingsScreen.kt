@@ -415,8 +415,8 @@ private fun SettingsContent(
             )
         }
 
-        // Links & Support Section (website, source repo, donations, contact)
-        SettingsSection(title = "Links & Support") {
+        // Links Section (website, source repo, donations, contact)
+        SettingsSection(title = "Links") {
             LinkItem(
                 title = "Website",
                 value = "naxod.com/videomator/",

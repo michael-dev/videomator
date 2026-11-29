@@ -1,0 +1,6 @@
+v0.7.0 - PiP image overlays, trim-on-import, exact-frame scrub:
+- Import still images (jpg/png/webp) as PiP overlay clips (logo/watermark): the import pickers accept image/* and images land on an overlay track (created on the fly when needed); position, scale, opacity and fades apply as for video overlays; EXIF rotation honored in export and thumbnails
+- PiP overlays (video and images) are now composited in the editor preview too, not only in the export
+- Audio import opens a TikTok-style trim dialog: drag the edges to cut, drag the middle to slide the selection, pinch with two fingers to zoom the waveform (up to 50x) for precise cuts; only the selected range is imported (non-destructive trims, source file untouched)
+- Paused scrub now shows the exact frame at the playhead (SEEK_CLOSEST), not the previous keyframe
+- Settings: "Links & Support" section renamed to "Links"

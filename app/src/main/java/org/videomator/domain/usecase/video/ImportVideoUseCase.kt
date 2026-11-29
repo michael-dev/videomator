@@ -161,6 +161,84 @@ class ImportVideoUseCase(
         }
     }
 
+    /**
+     * Imports a still image (jpg/png/webp) as a PiP overlay clip: the image is
+     * shown on top of the base video for [durationMs] (default
+     * [VideoClip.DEFAULT_IMAGE_DURATION_MS]) at the clip's timeline position.
+     *
+     * The image is copied to durable storage like videos and probed with
+     * BitmapFactory (+ EXIF rotation). The clip gets [VideoClip.isImage] =
+     * true and no audio. The target track is the requested one when it is an
+     * overlay (PiP) track, else the first overlay track, else a new track.
+     *
+     * @param project Current project
+     * @param trackId ID of the video track to import into (null = first overlay track)
+     * @param uri URI of the image file
+     * @param context Android context
+     * @param durationMs How long the image stays on the timeline
+     * @return Result containing the updated project
+     */
+    suspend fun importImage(
+        project: Project,
+        trackId: Int?,
+        uri: Uri,
+        context: Context,
+        durationMs: Long = VideoClip.DEFAULT_IMAGE_DURATION_MS,
+    ): Result<Project> {
+        return try {
+            val importResult = videoRepository.importImage(context, uri)
+            if (importResult.isError) {
+                return importResult.map { project }
+            }
 
+            val displayName = getDisplayName(context, uri)
+            val filePath = moveToDurableStorage(context, importResult.getOrThrow(), displayName)
 
+            val infoResult = videoRepository.getImageInfo(filePath)
+            if (infoResult.isError) {
+                return infoResult.map { project }
+            }
+            val imageInfo = infoResult.getOrThrow()
+
+            var targetProject = project
+            val targetTrack = if (trackId != null) {
+                targetProject.findVideoTrack(trackId)
+            } else {
+                targetProject.overlayVideoTracks.firstOrNull()
+                    ?: targetProject.baseVideoTrack
+            }
+            val track = targetTrack ?: run {
+                val newTrack = VideoTrack(
+                    id = targetProject.videoTracks.size + 1,
+                    name = "Layer ${targetProject.videoTracks.size + 1}",
+                    isOverlay = targetProject.videoTracks.isNotEmpty(),
+                )
+                targetProject = targetProject.addVideoTrack(newTrack)
+                newTrack
+            }
+
+            val duration = durationMs.coerceAtLeast(VideoClip.MIN_VISIBLE_MS)
+            val clip = VideoClip(
+                id = UUID.randomUUID().toString(),
+                uri = filePath,
+                name = clipNameFor(filePath),
+                offsetMs = 0L,
+                durationMs = duration,
+                endTrimMs = duration,
+                sourceWidth = imageInfo.width,
+                sourceHeight = imageInfo.height,
+                sourceRotation = imageInfo.rotation,
+                hasAudio = false,
+                isImage = true,
+            )
+
+            val updatedProject = targetProject.updateVideoTrack(track.id) { t ->
+                t.copy(clips = t.clips.toMutableList().apply { add(clip) })
+            }
+
+            Result.success(updatedProject)
+        } catch (e: Exception) {
+            Result.fromException(e)
+        }
+    }
 }

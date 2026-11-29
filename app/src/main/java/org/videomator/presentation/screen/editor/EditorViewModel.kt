@@ -720,10 +720,17 @@ class EditorViewModel(
      * is null, the selected drop point's track is used, then the selected
      * track, then the first track.
      */
-    fun importAudio(uri: Uri, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
+    fun importAudio(
+        uri: Uri,
+        context: Context,
+        trackId: Int? = null,
+        offsetMs: Long? = null,
+        trimStartMs: Long = 0L,
+        trimEndMs: Long? = null,
+    ) {
         viewModelScope.launch {
             try {
-                importAudioInternal(uri, context, trackId, offsetMs)
+                importAudioInternal(uri, context, trackId, offsetMs, trimStartMs, trimEndMs)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -734,12 +741,27 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * Loads (durationMs, waveform peaks) of an audio URI for the import trim
+     * dialog. Null when the file cannot be probed/decoded.
+     */
+    suspend fun loadAudioWaveform(uri: Uri, peakCount: Int = 240): Pair<Long, FloatArray>? {
+        val repo = appModule.audioRepository
+        val ctx = appModule.appContext
+        val duration = repo.getAudioDuration(ctx, uri).getOrNull() ?: return null
+        val peaks = repo.getWaveformPeaks(ctx, uri, peakCount).getOrNull()
+            ?: FloatArray(peakCount)
+        return duration to peaks
+    }
+
     /** Suspend core of [importAudio]; also reused by multi-file imports. */
     private suspend fun importAudioInternal(
         uri: Uri,
         context: Context,
         trackId: Int? = null,
         offsetMs: Long? = null,
+        trimStartMs: Long = 0L,
+        trimEndMs: Long? = null,
     ) {
         run {
             val project = currentProject ?: return@run
@@ -766,6 +788,8 @@ class EditorViewModel(
                 trackId = targetTrackId,
                 uri = uri,
                 context = context,
+                startTrimMs = trimStartMs,
+                endTrimMs = trimEndMs,
             )
 
             _processingState.value = ProcessingState.Idle
@@ -818,11 +842,18 @@ class EditorViewModel(
      */
     fun importMedia(uri: Uri, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
         val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
-        if (mime.startsWith("video/")) {
-            importVideo(uri, context, trackId, offsetMs)
-        } else {
-            importAudio(uri, context, trackId, offsetMs)
+        when {
+            mime.startsWith("video/") -> importVideo(uri, context, trackId, offsetMs)
+            mime.startsWith("image/") || isImageFileUri(uri) ->
+                importImage(uri, context, trackId, offsetMs)
+            else -> importAudio(uri, context, trackId, offsetMs)
         }
+    }
+
+    /** Extension-based fallback for providers that return no MIME type. */
+    private fun isImageFileUri(uri: Uri): Boolean {
+        val ext = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        return ext in setOf("jpg", "jpeg", "png", "webp")
     }
 
     /**
@@ -837,10 +868,12 @@ class EditorViewModel(
                 for ((index, uri) in uris.withIndex()) {
                     val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
                     val placeAt = if (index == 0) offsetMs else null
-                    if (mime.startsWith("video/")) {
-                        importVideoInternal(uri, context, trackId, placeAt)
-                    } else {
-                        importAudioInternal(uri, context, trackId, placeAt)
+                    when {
+                        mime.startsWith("video/") ->
+                            importVideoInternal(uri, context, trackId, placeAt)
+                        mime.startsWith("image/") || isImageFileUri(uri) ->
+                            importImageInternal(uri, context, trackId, placeAt)
+                        else -> importAudioInternal(uri, context, trackId, placeAt)
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1655,11 +1688,56 @@ class EditorViewModel(
                 displayHeight = clip.displayHeight,
                 nextClipPath = nextClip?.uri,
                 msToClipEnd = (clip.timelineEndMs - posMs).coerceAtLeast(0L),
+                overlays = overlayPreviewsAt(project, posMs),
             )
         } else {
-            VideoPreviewState(clipPath = null, sourceMs = 0L, isPlaying = playing, clipId = null)
+            VideoPreviewState(
+                clipPath = null,
+                sourceMs = 0L,
+                isPlaying = playing,
+                clipId = null,
+                overlays = overlayPreviewsAt(project, posMs),
+            )
         }
     }
+
+    /**
+     * The PiP overlay clips active at [posMs] (one per non-muted overlay
+     * track, in track order = z-order), with their source position and the
+     * composited opacity (user opacity x fade envelope).
+     */
+    private fun overlayPreviewsAt(project: Project, posMs: Long): List<OverlayPreviewState> {
+        return project.overlayVideoTracks
+            .filter { !it.isMuted }
+            .mapNotNull { track ->
+                val clip = track.clips.firstOrNull {
+                    posMs >= it.timelineStartMs && posMs < it.timelineEndMs
+                } ?: return@mapNotNull null
+                val sourceMs = (clip.startTrimMs + (posMs - clip.offsetMs) * clip.speed)
+                    .toLong()
+                    .coerceIn(0L, clip.durationMs.coerceAtLeast(0L))
+                OverlayPreviewState(
+                    clipId = clip.id,
+                    uri = clip.uri,
+                    isImage = clip.isImage,
+                    sourceMs = sourceMs,
+                    overlayScale = clip.overlayScale,
+                    posX = clip.posX,
+                    posY = clip.posY,
+                    opacity = (clip.opacity * clip.fadeGainAt(
+                        posMs - clip.offsetMs, clip.timelineDurationMs,
+                    )).coerceIn(0f, 1f),
+                    flipHorizontal = clip.flipHorizontal,
+                    flipVertical = clip.flipVertical,
+                    displayWidth = clip.displayWidth,
+                    displayHeight = clip.displayHeight,
+                )
+            }
+    }
+
+    /** Loads a still-image overlay frame for the preview (cached by the thumbnail cache). */
+    suspend fun loadOverlayImage(uri: String, widthPx: Int): Bitmap? =
+        thumbnailCache.getImage(uri, widthPx.coerceAtLeast(64))
 
     // ====================================================================
     // VIDEO — track management
@@ -1823,6 +1901,107 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * Imports a still image (jpg/png/webp) as a PiP overlay clip: the image is
+     * composited on top of the base video for its timeline duration (default
+     * [VideoClip.DEFAULT_IMAGE_DURATION_MS]). Images always land on an
+     * overlay track — the requested one when it is an overlay, else the first
+     * overlay, else a new overlay track (created only when a base video track
+     * exists, since PiP needs a base video).
+     */
+    fun importImage(uri: Uri, context: Context, trackId: Int? = null, offsetMs: Long? = null) {
+        viewModelScope.launch {
+            try {
+                importImageInternal(uri, context, trackId, offsetMs)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Image import failed", e)
+                _processingState.value = ProcessingState.Idle
+                _messages.value = "Import failed: ${e.message}"
+            }
+        }
+    }
+
+    /** Suspend core of [importImage]; also reused by multi-file imports. */
+    private suspend fun importImageInternal(
+        uri: Uri,
+        context: Context,
+        trackId: Int? = null,
+        offsetMs: Long? = null,
+    ) {
+        val project = currentProject ?: return
+        if (project.baseVideoTrack == null) {
+            _messages.value = "Import a video first: image overlays (PiP) need a base video"
+            return
+        }
+        val drop = _selectedVideoDropPoint.value
+        val requestedTrackId = trackId
+            ?: drop?.first
+            ?: _selectedVideoTrackId.value
+        // Images go to an overlay (PiP) track only
+        var targetTrackId = requestedTrackId
+            ?.takeIf { project.findVideoTrack(it)?.isOverlay == true }
+            ?: project.overlayVideoTracks.firstOrNull()?.id
+        var workingProject = project
+        if (targetTrackId == null) {
+            val newTrack = VideoTrack(
+                id = workingProject.videoTracks.size + 1,
+                name = "Layer ${workingProject.videoTracks.size + 1}",
+                isOverlay = true,
+            )
+            workingProject = workingProject.addVideoTrack(newTrack)
+            targetTrackId = newTrack.id
+        }
+        val placeAt = offsetMs ?: drop?.second?.takeIf { drop.first == targetTrackId }
+        _processingState.value = ProcessingState.Processing(0f, "Importing image...")
+
+        val result = importVideoUseCase.importImage(
+            project = workingProject,
+            trackId = targetTrackId,
+            uri = uri,
+            context = context,
+        )
+
+        _processingState.value = ProcessingState.Idle
+
+        result.onSuccess { updated ->
+            val trackAfter = updated.findVideoTrack(targetTrackId)
+            val newClip = trackAfter?.clips?.lastOrNull()
+            if (trackAfter != null && newClip != null) {
+                val others = trackAfter.clips.dropLast(1)
+                val placed = when {
+                    placeAt != null -> newClip.copy(offsetMs = placeAt)
+                    others.isEmpty() -> newClip
+                    else -> newClip.copy(
+                        offsetMs = others.maxOfOrNull { it.timelineEndMs } ?: 0L
+                    )
+                }
+                var withPosition = updated.updateVideoTrack(trackAfter.id) { track ->
+                    track.copy(clips = (others + placed).toMutableList())
+                }
+                if (placeAt != null) {
+                    withPosition = withPosition.updateVideoTrack(trackAfter.id) {
+                        it.withoutOverlaps()
+                    }
+                }
+                publish(withPosition)
+                prepareProjectAsync(withPosition)
+                // Pre-load a thumbnail for the new image clip
+                loadThumbnailAsync(newClip, 0L)
+            } else {
+                publish(updated)
+                prepareProjectAsync(updated)
+            }
+            _messages.value = "Imported \"${newClip?.name ?: "image"}\""
+            if (placeAt != null) {
+                _selectedVideoDropPoint.value = null
+            }
+        }.onError { error ->
+            _messages.value = error.userMessage()
+        }
+    }
+
     // ====================================================================
     // VIDEO — clip management (non-destructive, model-level)
     // ====================================================================
@@ -1933,6 +2112,14 @@ class EditorViewModel(
      */
     fun moveVideoClipToTrack(fromTrackId: Int, toTrackId: Int, clipId: String, newOffsetMs: Long) {
         val project = currentProject ?: return
+        // Still images are PiP overlays: they cannot move to the base track
+        // (the preview player cannot play an image file)
+        val clip = project.findVideoClip(clipId)?.second
+        val target = project.findVideoTrack(toTrackId)
+        if (clip?.isImage == true && target?.isOverlay != true) {
+            _messages.value = "Images can only stay on PiP overlay tracks"
+            return
+        }
         publish(project.moveVideoClipLinked(fromTrackId, toTrackId, clipId, newOffsetMs))
         _selectedVideoClipIds.value = setOf(clipId)
     }
@@ -2541,11 +2728,35 @@ data class VideoPreviewState(
     val nextClipPath: String? = null,
     /** Milliseconds from the playhead to the end of the current clip. */
     val msToClipEnd: Long = Long.MAX_VALUE,
+    /** PiP overlay clips active at the playhead (track order = z-order). */
+    val overlays: List<OverlayPreviewState> = emptyList(),
 ) {
     companion object {
         val EMPTY = VideoPreviewState(null, 0L, false, null)
     }
 }
+
+/**
+ * One active PiP overlay in the preview: which clip, where it sits on the
+ * base frame, how big and how transparent.
+ */
+data class OverlayPreviewState(
+    val clipId: String,
+    val uri: String,
+    val isImage: Boolean,
+    /** Position inside the overlay source, in milliseconds (video overlays). */
+    val sourceMs: Long,
+    val overlayScale: Float,
+    val posX: Float,
+    val posY: Float,
+    /** Composited opacity (user opacity x fade envelope), 0..1. */
+    val opacity: Float,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    /** Display (post-rotation) dimensions of the overlay source, for its aspect. */
+    val displayWidth: Int = 0,
+    val displayHeight: Int = 0,
+)
 
 /**
  * UI state for the editor screen.

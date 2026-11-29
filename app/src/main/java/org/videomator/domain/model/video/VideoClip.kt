@@ -148,6 +148,9 @@ data class VideoTrack(
  * @property sourceHeight Native height of the source video in pixels
  * @property sourceRotation Rotation metadata of the source video in degrees
  * @property hasAudio Whether the source file contains an audio track
+ * @property isImage True when the source is a still image (jpg/png/webp)
+ *   imported as a PiP overlay: the whole image is shown for the whole clip
+ *   duration (trims only set how long it stays on the timeline)
  * @property thumbnailPath Path to the cached thumbnail (filled by the thumbnail cache)
  * @property isSelected Whether the clip is currently selected
  * @property color Clip color (defaults to track color)
@@ -182,6 +185,7 @@ data class VideoClip(
     val sourceHeight: Int = 0,
     val sourceRotation: Int = 0,
     val hasAudio: Boolean = false,
+    val isImage: Boolean = false,
     var thumbnailPath: String? = null,
     var isSelected: Boolean = false,
     var color: Long? = null,
@@ -328,6 +332,9 @@ data class VideoClip(
     companion object {
         /** Minimum visible length of a clip on the timeline, in milliseconds. */
         const val MIN_VISIBLE_MS = 10L
+
+        /** Default timeline duration of an imported still image (PiP overlay). */
+        const val DEFAULT_IMAGE_DURATION_MS = 5000L
 
         /** Speed limits. */
         const val MIN_SPEED = 0.25f

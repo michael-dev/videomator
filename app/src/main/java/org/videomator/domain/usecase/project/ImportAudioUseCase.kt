@@ -95,6 +95,8 @@ class ImportAudioUseCase(
      * @param trackId ID of the track to import into (null for default track)
      * @param uri URI of the audio file
      * @param context Android context
+     * @param startTrimMs Start of the imported range within the source (0 = from the beginning)
+     * @param endTrimMs End of the imported range within the source (null = to the end)
      * @return Result containing the updated project
      */
     suspend fun importAudio(
@@ -102,6 +104,8 @@ class ImportAudioUseCase(
         trackId: Int?,
         uri: Uri,
         context: Context,
+        startTrimMs: Long = 0L,
+        endTrimMs: Long? = null,
     ): Result<Project> {
         return try {
             // Import the audio file
@@ -145,14 +149,19 @@ class ImportAudioUseCase(
                 }
             }
 
-            // Create a new clip
+            // Create a new clip; the imported range is stored as trims, so
+            // the source file itself is never modified (non-destructive)
+            val duration = audioInfo.durationMs.coerceAtLeast(0L)
+            val start = startTrimMs.coerceIn(0L, duration)
+            val end = (endTrimMs ?: duration).coerceIn(start, duration)
             val clip = TrackClip(
                 id = UUID.randomUUID().toString(),
                 uri = filePath,
                 name = clipNameFor(filePath),
                 offsetMs = 0L,
-                durationMs = audioInfo.durationMs,
-                endTrimMs = audioInfo.durationMs,
+                durationMs = duration,
+                startTrimMs = start,
+                endTrimMs = end,
             )
 
             // Add clip to track

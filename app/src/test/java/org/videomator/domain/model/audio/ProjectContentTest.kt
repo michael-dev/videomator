@@ -131,4 +131,27 @@ class ProjectContentTest {
         // audio + video tracks are both counted
         assertEquals(p.tracks.size + p.videoTracks.size, info.trackCount)
     }
+
+    @Test
+    fun `image clip is a video clip but never audible content`() {
+        val imageClip = videoClip("img1", 0L, 5_000L, hasAudio = false).copy(isImage = true)
+        assertTrue(imageClip.isImage)
+        // default stays a plain video clip (old saved projects deserialize as video)
+        assertFalse(videoClip("v1", 0L, 5_000L).isImage)
+
+        val p = ProjectFactory.createUnifiedProject(name = "Mix").let { project ->
+            val withBase = project.addVideoTrack(VideoTrack(1, "Video 1"))
+            val withOverlay = withBase.addVideoTrack(VideoTrack(2, "Video 2"))
+            withOverlay
+                .updateVideoTrack(1) { t ->
+                    t.copy(clips = mutableListOf(videoClip("v1", 0L, 8_000L, hasAudio = false)))
+                }
+                .updateVideoTrack(2) { t -> t.copy(clips = mutableListOf(imageClip)) }
+        }
+        assertEquals(1, p.overlayVideoTracks.size)
+        assertTrue(p.hasVideoClips)
+        // the image clip carries no audio and must not enter the audible set
+        assertFalse(p.hasAudioContent)
+        assertTrue(p.allAudibleClips.none { it.id == "img1" })
+    }
 }

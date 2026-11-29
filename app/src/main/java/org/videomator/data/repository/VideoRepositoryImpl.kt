@@ -3,6 +3,7 @@ package org.videomator.data.repository
 import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaExtractor
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -53,6 +54,9 @@ class VideoRepositoryImpl(
         private val SUPPORTED_EXTENSIONS = setOf(
             "mp4", "webm", "mov", "mkv", "avi", "3gp", "3g2", "m4v", "mpg", "mpeg", "ts", "mts"
         )
+
+        /** Supported still-image extensions (PiP overlay imports) */
+        private val SUPPORTED_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
     }
 
 
@@ -99,6 +103,149 @@ class VideoRepositoryImpl(
         }
     }
 
+
+    override suspend fun importImage(context: Context, uri: Uri): Result<String> {
+        return withContext(Dispatchers.IO) {
+            Result.runCatchingSuspend {
+                if (uri == Uri.EMPTY) {
+                    throw IllegalArgumentException("URI cannot be empty")
+                }
+                val resolver: ContentResolver = context.contentResolver
+                try {
+                    resolver.openInputStream(uri)?.use { inputStream ->
+                        val mimeType = resolver.getType(uri)?.lowercase()
+                        val ext = uri.lastPathSegment
+                            ?.substringAfterLast('.', "")
+                            ?.lowercase()
+                            .orEmpty()
+                        val isImage = mimeType?.startsWith("image/") == true ||
+                            SUPPORTED_IMAGE_EXTENSIONS.contains(ext)
+                        if (!isImage) {
+                            throw IllegalArgumentException("Unsupported file type: $mimeType")
+                        }
+
+                        val tempFile = tempFileManager.createTempFile(
+                            prefix = "import_image_",
+                            suffix = ".${getExtensionFromImageMime(mimeType, ext)}",
+                        )
+                        tempFile.outputStream().use { outputStream ->
+                            inputStream.copyTo(outputStream)
+                        }
+                        tempFile.absolutePath
+                    } ?: throw IllegalStateException("Could not open input stream for URI")
+                } catch (e: SecurityException) {
+                    throw IllegalArgumentException("Permission denied for URI: $uri", e)
+                }
+            }.mapError { error ->
+                when (error) {
+                    is IllegalArgumentException ->
+                        MediaError.VideoError.InvalidFormat(uri.toString(), "image/*")
+                    is IllegalStateException ->
+                        MediaError.FileError.ReadFailed(uri.toString(), error)
+                    is SecurityException ->
+                        MediaError.FileError.PermissionDenied(uri.toString(), "READ")
+                    else -> MediaError.FileError.ReadFailed(uri.toString(), error)
+                }
+            }
+        }
+    }
+
+    override suspend fun getImageInfo(filePath: String): Result<VideoFileInfo> {
+        return withContext(Dispatchers.IO) {
+            Result.runCatchingSuspend {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(filePath, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    throw IllegalArgumentException("Not a decodable image: $filePath")
+                }
+                val file = File(filePath)
+                VideoFileInfo(
+                    path = filePath,
+                    name = file.nameWithoutExtension.ifBlank { "image" },
+                    durationMs = 0L, // a still image has no intrinsic duration
+                    width = bounds.outWidth,
+                    height = bounds.outHeight,
+                    fps = 0f,
+                    rotation = exifRotationOf(filePath),
+                    hasAudio = false,
+                    sizeBytes = if (file.exists()) file.length() else 0L,
+                    mimeType = "image/*",
+                )
+            }.mapError { error ->
+                MediaError.VideoError.DecodingFailed(filePath, error)
+            }
+        }
+    }
+
+    override suspend fun extractImageFrame(
+        filePath: String,
+        maxWidth: Int,
+    ): Result<Bitmap> {
+        return withContext(Dispatchers.IO) {
+            Result.runCatchingSuspend {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(filePath, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    throw IllegalStateException("Not a decodable image: $filePath")
+                }
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= maxWidth &&
+                    bounds.outHeight / (sample * 2) >= 1
+                ) {
+                    sample *= 2
+                }
+                val decoded = BitmapFactory.decodeFile(
+                    filePath,
+                    BitmapFactory.Options().apply { inSampleSize = sample },
+                ) ?: throw IllegalStateException("Cannot decode image: $filePath")
+                val rotated = applyExifRotation(decoded, filePath)
+                scaleToWidth(rotated, maxWidth)
+            }.mapError { error ->
+                MediaError.VideoError.ThumbnailFailed(filePath, error)
+            }
+        }
+    }
+
+    /** Reads the EXIF orientation of a JPEG and maps it to clockwise degrees. */
+    private fun exifRotationOf(path: String): Int {
+        return try {
+            val exif = android.media.ExifInterface(path)
+            when (exif.getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_NORMAL,
+            )) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+        } catch (e: Exception) {
+            0
+        }
+    }
+
+    /** Returns [bmp] rotated according to its EXIF orientation (no-op otherwise). */
+    private fun applyExifRotation(bmp: Bitmap, path: String): Bitmap {
+        val degrees = exifRotationOf(path)
+        if (degrees == 0) return bmp
+        return try {
+            val matrix = android.graphics.Matrix().apply { postRotate(degrees.toFloat()) }
+            val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+            if (rotated !== bmp) bmp.recycle()
+            rotated
+        } catch (e: Exception) {
+            bmp
+        }
+    }
+
+    private fun getExtensionFromImageMime(mimeType: String?, ext: String): String {
+        return when (mimeType) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            else -> if (SUPPORTED_IMAGE_EXTENSIONS.contains(ext)) ext else "jpg"
+        }
+    }
 
     override suspend fun getVideoInfo(filePath: String): Result<VideoFileInfo> {
         return withContext(Dispatchers.IO) {

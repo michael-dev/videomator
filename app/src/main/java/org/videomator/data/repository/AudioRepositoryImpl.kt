@@ -6,7 +6,9 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import org.videomator.data.engine.playback.AudioPcmCache
 import org.videomator.data.engine.playback.MediaPcmDecoder
+import org.videomator.data.engine.playback.WaveformPeaks
 import org.videomator.data.engine.playback.WavEncoder
 import org.videomator.data.file.TempFileManager
 import org.videomator.domain.model.result.MediaError
@@ -208,6 +210,21 @@ class AudioRepositoryImpl(
         }
     }
     
+    override suspend fun getWaveformPeaks(
+        context: Context,
+        uri: Uri,
+        count: Int,
+    ): Result<FloatArray> {
+        return withContext(Dispatchers.IO) {
+            Result.runCatchingSuspend {
+                val pcm = MediaPcmDecoder().decodeToStereo44k(context, uri)
+                WaveformPeaks.fromPcm(pcm, AudioPcmCache.CHANNELS, count)
+            }.mapError { error ->
+                MediaError.FileError.ReadFailed(uri.toString(), error)
+            }
+        }
+    }
+
     override suspend fun getAudioInfo(filePath: String): Result<AudioFileInfo> {
         return withContext(Dispatchers.IO) {
             Result.runCatchingSuspend {

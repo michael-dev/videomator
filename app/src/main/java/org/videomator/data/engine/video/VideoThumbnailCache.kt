@@ -47,7 +47,9 @@ class VideoThumbnailCache(
         sourceTimeMs: Long,
         width: Int = 320,
     ): Bitmap? = withContext(Dispatchers.IO) {
-        val key = key(clip.uri, sourceTimeMs, width)
+        // A still image has a single frame: cache it under time 0
+        val effectiveTimeMs = if (clip.isImage) 0L else sourceTimeMs
+        val key = key(clip.uri, effectiveTimeMs, width)
         memCache.get(key)?.let { return@withContext it }
 
         // Disk cache
@@ -64,8 +66,12 @@ class VideoThumbnailCache(
             }
         }
 
-        // Extract from the source
-        val result = videoRepository.extractFrame(clip.uri, sourceTimeMs, width)
+        // Extract from the source (still images decode directly, no retriever)
+        val result = if (clip.isImage) {
+            videoRepository.extractImageFrame(clip.uri, width)
+        } else {
+            videoRepository.extractFrame(clip.uri, sourceTimeMs, width)
+        }
         val bmp = result.getOrNull() ?: return@withContext null
         memCache.put(key, bmp)
         try {
@@ -77,6 +83,18 @@ class VideoThumbnailCache(
         }
         bmp
     }
+
+    /**
+     * Returns a still image (PiP overlay preview) scaled to [width], loading
+     * and caching it on a miss. Same two-level cache as [getThumbnail]; a
+     * still image has a single frame, so it is cached under time 0.
+     */
+    suspend fun getImage(uri: String, width: Int = 320): Bitmap? =
+        getThumbnail(
+            VideoClip(uri = uri, name = uri.substringAfterLast('/'), isImage = true),
+            sourceTimeMs = 0L,
+            width = width,
+        )
 
     /** Drops every cached thumbnail of the given source (e.g. after an edit). */
     fun invalidate(uri: String) {

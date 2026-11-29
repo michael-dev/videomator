@@ -217,4 +217,50 @@ class YuvTransformTest {
         assertEquals(2, out.height)
         assertEquals(100, luma(out, 0, 0))
     }
+
+    // ------------------------------------------------------------------
+    // fromArgb (still-image PiP overlays)
+    // ------------------------------------------------------------------
+
+    /** Solid-color ARGB pixel array. */
+    private fun argb(w: Int, h: Int, r: Int, g: Int, b: Int): IntArray {
+        val p = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        return IntArray(w * h) { p }
+    }
+
+    @Test
+    fun `fromArgb converts pure red with BT-601 studio swing`() {
+        val f = YuvTransform.fromArgb(argb(2, 2, 255, 0, 0), 2, 2)
+        assertEquals(2, f.width)
+        assertEquals(2, f.height)
+        // Y = 16 + (66*255 + 128)/256 = 82; U: 128 + (4*-9690 + 512)/1024 = 128 - 37 = 91; V: 128 + 112 = 240
+        assertEquals(82, f.lumaAt(0, 0))
+        assertEquals(82, f.lumaAt(1, 1))
+        assertEquals(91, f.chromaUAt(0, 0))
+        assertEquals(240, f.chromaVAt(0, 0))
+    }
+
+    @Test
+    fun `fromArgb converts white to neutral bright and gray to neutral chroma`() {
+        val white = YuvTransform.fromArgb(argb(2, 2, 255, 255, 255), 2, 2)
+        // Y = 16 + (220*255 + 128)/256 = 16 + 219 = 235
+        assertEquals(235, white.lumaAt(0, 0))
+        assertEquals(128, white.chromaUAt(0, 0))
+        assertEquals(128, white.chromaVAt(0, 0))
+
+        val gray = YuvTransform.fromArgb(argb(4, 4, 128, 128, 128), 4, 4)
+        // Y = 16 + (220*128+128)/256 = 16 + 110 = 126, chroma neutral
+        assertEquals(126, gray.lumaAt(2, 2))
+        assertEquals(128, gray.chromaUAt(1, 1))
+        assertEquals(128, gray.chromaVAt(1, 1))
+    }
+
+    @Test
+    fun `fromArgb crops odd dimensions to even`() {
+        val f = YuvTransform.fromArgb(argb(3, 5, 255, 255, 255), 3, 5)
+        assertEquals(2, f.width)
+        assertEquals(4, f.height)
+        assertEquals(1, f.chromaWidth)
+        assertEquals(2, f.chromaHeight)
+    }
 }

@@ -47,6 +47,17 @@ interface AudioRepository {
      * @return Result containing audio file info
      */
     suspend fun getAudioInfo(filePath: String): Result<AudioFileInfo>
+
+    /**
+     * Decodes an audio URI and downsamples it to [count] normalized peak
+     * values (0..1) for drawing a waveform.
+     *
+     * @param context Android context
+     * @param uri URI of the audio file
+     * @param count Number of peak buckets
+     * @return Result containing the peaks array
+     */
+    suspend fun getWaveformPeaks(context: Context, uri: Uri, count: Int = 240): Result<FloatArray>
 }
 
 /**

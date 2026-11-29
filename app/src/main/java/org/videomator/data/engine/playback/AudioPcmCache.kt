@@ -198,9 +198,20 @@ class MediaPcmDecoder {
      */
     fun decodeToStereo44k(path: String): ShortArray {
         val extractor = MediaExtractor()
+        extractor.setDataSource(path)
+        return decodeWith(extractor)
+    }
+
+    /** Same as [decodeToStereo44k] but reads from a content URI. */
+    fun decodeToStereo44k(context: android.content.Context, uri: android.net.Uri): ShortArray {
+        val extractor = MediaExtractor()
+        extractor.setDataSource(context, uri, null)
+        return decodeWith(extractor)
+    }
+
+    private fun decodeWith(extractor: MediaExtractor): ShortArray {
         var codec: MediaCodec? = null
         try {
-            extractor.setDataSource(path)
             var trackIndex = -1
             var format: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
@@ -213,7 +224,7 @@ class MediaPcmDecoder {
                 }
             }
             if (trackIndex < 0 || format == null) {
-                throw IllegalArgumentException("No audio track in $path")
+                throw IllegalArgumentException("No audio track in the source")
             }
             extractor.selectTrack(trackIndex)
 

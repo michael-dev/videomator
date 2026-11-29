@@ -25,6 +25,38 @@ interface VideoRepository {
     suspend fun importVideo(context: Context, uri: Uri): Result<String>
 
     /**
+     * Imports a still image file (jpg/png/webp) from a URI into a temporary
+     * app-local copy. Used for PiP overlay clips.
+     *
+     * @param context Android context for file access
+     * @param uri URI of the image file
+     * @return Result containing the path to the imported file
+     */
+    suspend fun importImage(context: Context, uri: Uri): Result<String>
+
+    /**
+     * Probes a still image file: pixel size and EXIF rotation (duration is 0 —
+     * an image has no intrinsic duration).
+     *
+     * @param filePath Path to the image file
+     * @return Result containing the image info
+     */
+    suspend fun getImageInfo(filePath: String): Result<VideoFileInfo>
+
+    /**
+     * Decodes a still image into a Bitmap scaled down to [maxWidth] (aspect
+     * ratio kept, EXIF rotation applied).
+     *
+     * @param filePath Path to the image file
+     * @param maxWidth Maximum width of the returned bitmap
+     * @return Result containing the decoded bitmap
+     */
+    suspend fun extractImageFrame(
+        filePath: String,
+        maxWidth: Int = 320,
+    ): Result<Bitmap>
+
+    /**
      * Probes a video file: duration, resolution, rotation, fps, audio presence.
      *
      * @param filePath Path to the video file

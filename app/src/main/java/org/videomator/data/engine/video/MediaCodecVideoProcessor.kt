@@ -206,12 +206,14 @@ class MediaCodecVideoProcessor(
         var muxerTrack = -1
 
         val readers = mutableMapOf<String, VideoFrameReader>()
+        // Still-image sources (PiP image overlays) are decoded once per path
+        val imageFrames = mutableMapOf<String, YuvFrame?>()
         try {
             for (i in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
                 val tMs = i * 1000L / fps
                 val t0 = System.nanoTime()
-                val frame = composeFrameAt(project, readers, tMs, outW, outH)
+                val frame = composeFrameAt(project, readers, imageFrames, tMs, outW, outH)
                 val t1 = System.nanoTime()
                 val ptsUs = i * 1_000_000L / fps
                 feedEncoder(encoder, frame, colorFormat, ptsUs)
@@ -275,6 +277,7 @@ class MediaCodecVideoProcessor(
     private fun composeFrameAt(
         project: Project,
         readers: MutableMap<String, VideoFrameReader>,
+        imageFrames: MutableMap<String, YuvFrame?>,
         tMs: Long,
         outW: Int,
         outH: Int,
@@ -286,7 +289,7 @@ class MediaCodecVideoProcessor(
             tMs >= it.timelineStartMs && tMs < it.timelineEndMs
         }
         if (baseClip != null && !baseTrack.isMuted) {
-            val transformed = readTransformedFrame(baseClip, readers, tMs, outW, outH)
+            val transformed = readTransformedFrame(baseClip, readers, imageFrames, tMs, outW, outH)
             if (transformed != null) frame = transformed
         }
 
@@ -296,7 +299,7 @@ class MediaCodecVideoProcessor(
             val clip = overlayTrack.clips.firstOrNull {
                 tMs >= it.timelineStartMs && tMs < it.timelineEndMs
             } ?: continue
-            val overlayFrame = readOverlayFrame(clip, readers, tMs) ?: continue
+            val overlayFrame = readOverlayFrame(clip, readers, imageFrames, tMs) ?: continue
             val alpha = (clip.opacity * clip.fadeGainAt(
                 tMs - clip.offsetMs, clip.timelineDurationMs,
             )).coerceIn(0f, 1f)
@@ -308,18 +311,37 @@ class MediaCodecVideoProcessor(
         return frame
     }
 
+    /**
+     * Reads the raw source frame of a clip at timeline time [tMs]: for a
+     * still image ([VideoClip.isImage]) the decoded image (cached per path,
+     * trims/speed only affect the timeline length), for a video the frame at
+     * the mapped source time.
+     */
+    private fun rawFrameAt(
+        clip: VideoClip,
+        readers: MutableMap<String, VideoFrameReader>,
+        imageFrames: MutableMap<String, YuvFrame?>,
+        tMs: Long,
+    ): YuvFrame? {
+        if (clip.isImage) {
+            return imageFrames.getOrPut(clip.uri) { ImageFrameDecoder.decodeToYuv(clip.uri) }
+        }
+        val reader = readers.getOrPut(clip.uri) { VideoFrameReader(clip.uri) }
+        val sourceTimeMs = clip.startTrimMs + ((tMs - clip.offsetMs) * clip.speed).toLong()
+            .coerceIn(0L, clip.durationMs.coerceAtLeast(0L))
+        return reader.frameAt(sourceTimeMs * 1000L)
+    }
+
     /** Reads a base-track clip frame, applies its transforms and scales to output size. */
     private fun readTransformedFrame(
         clip: VideoClip,
         readers: MutableMap<String, VideoFrameReader>,
+        imageFrames: MutableMap<String, YuvFrame?>,
         tMs: Long,
         outW: Int,
         outH: Int,
     ): YuvFrame? {
-        val reader = readers.getOrPut(clip.uri) { VideoFrameReader(clip.uri) }
-        val sourceTimeMs = clip.startTrimMs + ((tMs - clip.offsetMs) * clip.speed).toLong()
-            .coerceIn(0L, clip.durationMs.coerceAtLeast(0L))
-        val raw = reader.frameAt(sourceTimeMs * 1000L) ?: return null
+        val raw = rawFrameAt(clip, readers, imageFrames, tMs) ?: return null
         val totalRotation = clip.totalRotation
         val fadeGain = clip.fadeGainAt(tMs - clip.offsetMs, clip.timelineDurationMs)
         val transformed = YuvTransform.applyClipTransform(
@@ -336,12 +358,10 @@ class MediaCodecVideoProcessor(
     private fun readOverlayFrame(
         clip: VideoClip,
         readers: MutableMap<String, VideoFrameReader>,
+        imageFrames: MutableMap<String, YuvFrame?>,
         tMs: Long,
     ): YuvFrame? {
-        val reader = readers.getOrPut(clip.uri) { VideoFrameReader(clip.uri) }
-        val sourceTimeMs = clip.startTrimMs + ((tMs - clip.offsetMs) * clip.speed).toLong()
-            .coerceIn(0L, clip.durationMs.coerceAtLeast(0L))
-        val raw = reader.frameAt(sourceTimeMs * 1000L) ?: return null
+        val raw = rawFrameAt(clip, readers, imageFrames, tMs) ?: return null
         val totalRotation = clip.totalRotation
         return YuvTransform.applyClipTransform(
             raw, totalRotation,

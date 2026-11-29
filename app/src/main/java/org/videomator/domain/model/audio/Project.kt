@@ -283,7 +283,7 @@ data class Project(
         get() {
             val shadowed = linkedVideoClipIds
             return allClips + allVideoClips
-                .filter { it.id !in shadowed }
+                .filter { it.id !in shadowed && !it.isImage }
                 .map { it.asAudioClip() }
         }
 

@@ -209,8 +209,28 @@ fun EditorScreen(
     // before launching the picker; null = resolve via the selected drop point.
     var pendingImportTarget by remember { mutableStateOf<Pair<Int, Long>?>(null) }
 
+    // Audio files picked for import wait here: each one goes through the
+    // trim dialog (TikTok-style cut) before being applied to the project.
+    var pendingAudioImports by remember {
+        mutableStateOf<List<Pair<Uri, Pair<Int, Long>?>>>(emptyList())
+    }
+    var audioWaveform by remember { mutableStateOf<Pair<Long, FloatArray>?>(null) }
+    val currentAudioImport = pendingAudioImports.firstOrNull()
+    LaunchedEffect(currentAudioImport?.first) {
+        audioWaveform = null
+        val entry = currentAudioImport ?: return@LaunchedEffect
+        val wave = viewModel.loadAudioWaveform(entry.first)
+        if (wave == null) {
+            // Cannot probe/decode the file: import it whole, no dialog
+            viewModel.importAudio(entry.first, context, entry.second?.first, entry.second?.second)
+            pendingAudioImports = pendingAudioImports.drop(1)
+        } else {
+            audioWaveform = wave
+        }
+    }
+
     // File picker (unified: audio + video, multi-select; the ViewModel routes
-    // each file by content type)
+    // each file by content type — audio files go to the trim dialog first)
     val importPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri>? ->
@@ -218,7 +238,16 @@ fun EditorScreen(
         if (picked.isNotEmpty()) {
             val target = pendingImportTarget
             pendingImportTarget = null
-            viewModel.importMediaList(picked, context, target?.first, target?.second)
+            val audio = picked.filter {
+                context.contentResolver.getType(it)?.lowercase()?.startsWith("audio/") == true
+            }
+            val rest = picked.filter { it !in audio }
+            if (rest.isNotEmpty()) {
+                viewModel.importMediaList(rest, context, target?.first, target?.second)
+            }
+            if (audio.isNotEmpty()) {
+                pendingAudioImports = pendingAudioImports + audio.map { it to target }
+            }
         }
     }
 
@@ -234,7 +263,8 @@ fun EditorScreen(
         if (uri != null) viewModel.exportProject(uri, "m4a")
     }
 
-    // Video import picker (multi-select; video files only)
+    // Video import picker (multi-select; video files + still images, routed
+    // by content type — images become PiP overlay clips)
     val importVideoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri>? ->
@@ -295,6 +325,27 @@ fun EditorScreen(
             confirmButton = {
                 Button(onClick = { errorMessage = null }) { Text("OK") }
             }
+        )
+    }
+
+    // Import-time trim dialog (TikTok-style cut) for the audio file at the
+    // head of the queue; confirming imports only the selected range.
+    val audioEntry = currentAudioImport
+    val wave = audioWaveform
+    if (audioEntry != null && wave != null) {
+        AudioImportTrimDialog(
+            fileName = audioEntry.first.lastPathSegment?.substringAfterLast('/') ?: "audio",
+            durationMs = wave.first,
+            peaks = wave.second,
+            onConfirm = { start, end ->
+                viewModel.importAudio(
+                    audioEntry.first, context,
+                    audioEntry.second?.first, audioEntry.second?.second,
+                    trimStartMs = start, trimEndMs = end,
+                )
+                pendingAudioImports = pendingAudioImports.drop(1)
+            },
+            onSkip = { pendingAudioImports = pendingAudioImports.drop(1) },
         )
     }
 
@@ -610,14 +661,15 @@ fun EditorScreen(
                                 Icon(Icons.Filled.Settings, contentDescription = "Settings")
                             }
                             IconButton(onClick = {
-                                // Top "+": unified import — audio and video files are
-                                // both accepted and routed by content type.
+                                // Top "+": unified import — audio, video and image
+                                // files are accepted and routed by content type
+                                // (images land on a PiP overlay track).
                                 pendingImportTarget = null
-                                importPicker.launch(arrayOf("audio/*", "video/*"))
+                                importPicker.launch(arrayOf("audio/*", "video/*", "image/*"))
                             }) {
                                 Icon(
                                     Icons.Filled.Add,
-                                    contentDescription = "Import audio or video"
+                                    contentDescription = "Import audio, video or image"
                                 )
                             }
                             IconButton(onClick = { showTopMenu = true }) {
@@ -674,6 +726,7 @@ fun EditorScreen(
                         VideoPreview(
                             player = viewModel.videoPreviewPlayer,
                             previewStateFlow = viewModel.previewState,
+                            viewModel = viewModel,
                             pxPerMs = with(LocalDensity.current) {
                                 BASE_DP_PER_SEC * timelineState.zoomLevel / 1000f * density
                             },
@@ -766,7 +819,9 @@ fun EditorScreen(
                             onEmptyTap = { viewModel.clearSelections() },
                             onImportVideoAt = { trackId, ms ->
                                 pendingImportTarget = trackId to ms
-                                importVideoPicker.launch(arrayOf("video/*"))
+                                // Video lanes accept videos and still images
+                                // (images become PiP overlay clips)
+                                importVideoPicker.launch(arrayOf("video/*", "image/*"))
                             },
                             onImportAudioAt = { trackId, ms ->
                                 pendingImportTarget = trackId to ms
@@ -831,6 +886,7 @@ fun EditorScreen(
                 VideoPreview(
                     player = viewModel.videoPreviewPlayer,
                     previewStateFlow = viewModel.previewState,
+                    viewModel = viewModel,
                     pxPerMs = with(LocalDensity.current) {
                         BASE_DP_PER_SEC * timelineState.zoomLevel / 1000f * density
                     },

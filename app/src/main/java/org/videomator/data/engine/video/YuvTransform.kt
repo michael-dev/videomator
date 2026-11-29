@@ -505,4 +505,58 @@ object YuvTransform {
         if (fadeGain < 1f) out = applyGain(out, fadeGain)
         return out
     }
+
+    // ------------------------------------------------------------------
+    // Still images (PiP overlay imports)
+    // ------------------------------------------------------------------
+
+    /**
+     * Converts packed ARGB pixels (as returned by Bitmap.getPixels) into an
+     * I420 frame using BT.601 studio-swing coefficients, matching the range
+     * of decoded video frames. Chroma is subsampled by averaging 2x2 blocks.
+     * Odd dimensions are cropped to even (YUV420 requires even sizes).
+     */
+    fun fromArgb(pixels: IntArray, width: Int, height: Int): YuvFrame {
+        val w = YuvFrame.even(width).coerceAtLeast(2)
+        val h = YuvFrame.even(height).coerceAtLeast(2)
+        val cw = YuvFrame.chromaWidth(w)
+        val ch = YuvFrame.chromaHeight(h)
+        val y = ByteArray(w * h)
+        val u = ByteArray(cw * ch)
+        val v = ByteArray(cw * ch)
+        for (row in 0 until h) {
+            for (col in 0 until w) {
+                val p = pixels[row * width + col]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                y[row * w + col] = (16 + (66 * r + 129 * g + 25 * b + 128) / 256)
+                    .coerceIn(0, 255).toByte()
+            }
+        }
+        for (cy in 0 until ch) {
+            for (cx in 0 until cw) {
+                var sumU = 0
+                var sumV = 0
+                for (dy in 0..1) {
+                    for (dx in 0..1) {
+                        val col = cx * 2 + dx
+                        val row = cy * 2 + dy
+                        if (col < w && row < h) {
+                            val p = pixels[row * width + col]
+                            val r = (p shr 16) and 0xFF
+                            val g = (p shr 8) and 0xFF
+                            val b = p and 0xFF
+                            sumU += -38 * r - 74 * g + 112 * b
+                            sumV += 112 * r - 94 * g - 18 * b
+                        }
+                    }
+                }
+                // Average of the 2x2 block: (sum + 4*128) / (4*256) = (sum + 512) / 1024
+                u[cy * cw + cx] = (128 + (sumU + 512) / 1024).coerceIn(0, 255).toByte()
+                v[cy * cw + cx] = (128 + (sumV + 512) / 1024).coerceIn(0, 255).toByte()
+            }
+        }
+        return YuvFrame(w, h, y, u, v)
+    }
 }

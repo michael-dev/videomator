@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -12,6 +13,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+
+/**
+ * Seeks to [ms] showing the exact frame at that position. The single-arg
+ * [MediaPlayer.seekTo] uses SEEK_PREVIOUS_SYNC, which snaps back to the
+ * previous keyframe (playhead at 5.3 s shows the 5.0 s frame with 1 s
+ * keyframes); SEEK_CLOSEST (API 26+) shows the frame at the playhead.
+ */
+internal fun MediaPlayer.seekToExactFrame(ms: Long) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        seekTo(ms, MediaPlayer.SEEK_CLOSEST)
+    } else {
+        // SEEK_CLOSEST requires API 26.
+        seekTo(ms.toInt())
+    }
+}
 
 /**
  * Preview player for the video editor.
@@ -218,7 +234,7 @@ class VideoPreviewPlayer(
             }
             Log.d(TAG, "MediaPlayer video size: ${mp.videoWidth}x${mp.videoHeight}")
             _videoSize.value = mp.videoWidth to mp.videoHeight
-            mp.seekTo(sourceMs.toInt())
+            mp.seekToExactFrame(sourceMs)
             _positionMs.value = sourceMs
             mediaPlayer = mp
             if (wantPlaying) {
@@ -281,7 +297,7 @@ class VideoPreviewPlayer(
         pendingSeekMs = sourceMs.coerceAtLeast(0L)
         val mp = mediaPlayer ?: return
         try {
-            mp.seekTo(pendingSeekMs.toInt())
+            mp.seekToExactFrame(pendingSeekMs)
             _positionMs.value = pendingSeekMs
         } catch (e: IllegalStateException) {
             // not prepared yet; pendingSeekMs applies on prepared
