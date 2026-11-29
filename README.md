@@ -65,7 +65,7 @@ AGPL-3.0-only — see [LICENSE](LICENSE). Third-party dependencies (AndroidX, Je
 Name: Videomator
 Summary: Open-source multi-track video and audio editor
 License: AGPL-3.0-only
-AuthorName: Naxod Lab
+AuthorName: Naxod
 AuthorEmail: lab@naxod.com
 WebSite: https://naxod.com/videomator/
 SourceCode: https://git.naxod.com/luca/videomator
