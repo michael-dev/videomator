@@ -28,8 +28,24 @@ jobs:
       # validates gradle-wrapper.jar against the official checksums
       - uses: gradle/actions/setup-gradle@v4
 
+      # Tag v0.7.0-mbr2 -> versionName 0.7.0-mbr2, versionCode = base*100 + 2
+      # (base = versionCode in app/build.gradle.kts). Fork releases thus
+      # update each other in order; a tag without -mbrN keeps the base code*100.
+      - name: Derive version from tag
+        run: |
+          NAME="${GITHUB_REF_NAME#v}"
+          BASE=$(sed -n 's/^ *versionCode = \([0-9]\+\).*/\1/p' app/build.gradle.kts | head -1)
+          N=$(printf '%s' "$NAME" | sed -n 's/.*-mbr\([0-9]\+\)$/\1/p')
+          CODE=$(( BASE * 100 + ${N:-0} ))
+          echo "versionName=$NAME versionCode=$CODE"
+          echo "VM_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "VM_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+
       - name: Build release APK (unsigned)
-        run: ./gradlew --no-daemon testReleaseUnitTest assembleRelease
+        run: >-
+          ./gradlew --no-daemon
+          -PvmVersionName="$VM_VERSION_NAME" -PvmVersionCode="$VM_VERSION_CODE"
+          testReleaseUnitTest assembleRelease
 
       - name: Sign APK
         env:
@@ -54,6 +70,7 @@ jobs:
             --key-pass env:SIGNING_KEY_PASSWORD \
             --out "$OUT" "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" verify --print-certs "$OUT"
+          "$BT/aapt2" dump badging "$OUT" | sed -n 1p
           sha256sum "$OUT" > "$OUT.sha256"
           rm -f "$KS"
 

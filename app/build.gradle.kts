@@ -13,6 +13,10 @@ android {
         targetSdk = 34
         versionCode = 10
         versionName = "0.7.0"
+        // Fork releases: CI passes the version derived from the git tag
+        // (see .github/workflows/release.yml). Unset for normal builds.
+        (findProperty("vmVersionName") as String?)?.let { versionName = it }
+        (findProperty("vmVersionCode") as String?)?.toIntOrNull()?.let { versionCode = it }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
