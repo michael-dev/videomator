@@ -1,5 +1,7 @@
 package org.videomator.presentation.screen.editor
 
+import androidx.compose.ui.res.stringResource
+import org.videomator.R
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +70,7 @@ fun AudioImportTrimDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Pinch to zoom · drag the edges to cut · drag the middle to slide",
+                    stringResource(R.string.trim_hint),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 val primary = MaterialTheme.colorScheme.primary
@@ -238,10 +240,10 @@ fun AudioImportTrimDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(selStart, selEnd) }) { Text("Import") }
+            Button(onClick = { onConfirm(selStart, selEnd) }) { Text(stringResource(R.string.action_import)) }
         },
         dismissButton = {
-            TextButton(onClick = onSkip) { Text("Skip") }
+            TextButton(onClick = onSkip) { Text(stringResource(R.string.action_skip)) }
         },
     )
 }

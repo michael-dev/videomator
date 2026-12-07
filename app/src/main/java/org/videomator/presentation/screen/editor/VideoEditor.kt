@@ -1,5 +1,7 @@
 package org.videomator.presentation.screen.editor
 
+import androidx.compose.ui.res.stringResource
+import org.videomator.R
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.Surface
@@ -422,7 +424,7 @@ fun VideoPreview(
             ) {
                 Icon(
                     Icons.Filled.Fullscreen,
-                    contentDescription = "Fullscreen preview",
+                    contentDescription = stringResource(R.string.fullscreen_preview),
                     tint = Color.White,
                 )
             }
@@ -441,18 +443,18 @@ fun VideoPreview(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 IconButton(onClick = { onSeekBy(-10_000L) }, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Filled.Replay10, contentDescription = "Back 10 seconds", tint = Color.White)
+                    Icon(Icons.Filled.Replay10, contentDescription = stringResource(R.string.back_10s), tint = Color.White)
                 }
                 IconButton(onClick = onPreviewTap, modifier = Modifier.size(44.dp)) {
                     Icon(
                         if (previewState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (previewState.isPlaying) "Pause" else "Play",
+                        contentDescription = if (previewState.isPlaying) stringResource(R.string.pause) else stringResource(R.string.play),
                         tint = Color.White,
                         modifier = Modifier.size(28.dp),
                     )
                 }
                 IconButton(onClick = { onSeekBy(10_000L) }, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Filled.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White)
+                    Icon(Icons.Filled.Forward10, contentDescription = stringResource(R.string.forward_10s), tint = Color.White)
                 }
                 Text(
                     text = formatTimeMs(playheadMs),
@@ -464,7 +466,7 @@ fun VideoPreview(
                 IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Filled.FullscreenExit,
-                        contentDescription = "Exit fullscreen, back to timeline",
+                        contentDescription = stringResource(R.string.exit_fullscreen),
                         tint = Color.White,
                     )
                 }
@@ -911,7 +913,7 @@ fun VideoTimelineArea(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Add video layer")
+                                Text(stringResource(R.string.add_video_layer))
                             }
                             TextButton(onClick = { viewModel.addTrack() }) {
                                 Icon(
@@ -920,7 +922,7 @@ fun VideoTimelineArea(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Add audio layer")
+                                Text(stringResource(R.string.add_audio_layer))
                             }
                         }
                     }
@@ -1070,7 +1072,7 @@ private fun VideoTrackHeader(
             if (isEmpty) Spacer(Modifier.weight(1f))
             Icon(
                 Icons.Filled.Delete,
-                contentDescription = "Remove video track",
+                contentDescription = stringResource(R.string.remove_video_track),
                 tint = Color(0xFF9E9E9E),
                 modifier = Modifier
                     .size(18.dp)
@@ -1078,7 +1080,7 @@ private fun VideoTrackHeader(
             )
             if (!isEmpty) {
                 Text(
-                    "${track.clips.size} clips",
+                    stringResource(R.string.n_clips, track.clips.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFF9E9E9E)
                 )
@@ -1164,7 +1166,7 @@ private fun VideoTrackLane(
         ) {
             Icon(
                 Icons.Filled.Add,
-                contentDescription = "Import video here",
+                contentDescription = stringResource(R.string.import_video_here),
                 tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(18.dp)
             )
@@ -1400,8 +1402,8 @@ fun VideoClipSettingsSheet(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                "${formatTimeMs(clip.timelineDurationMs)} • ${selectedClipIds.size} selected" +
-                    if (isOverlay) " • overlay (PiP)" else "",
+                stringResource(R.string.clip_summary, formatTimeMs(clip.timelineDurationMs), selectedClipIds.size) +
+                    if (isOverlay) stringResource(R.string.overlay_suffix) else "",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1413,61 +1415,61 @@ fun VideoClipSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(onClick = { viewModel.rotateSelectedVideoClips() }) {
-                    Text("Rotate 90°")
+                    Text(stringResource(R.string.rotate_90))
                 }
                 OutlinedButton(onClick = { viewModel.toggleSelectedVideoClipsFlipHorizontal() }) {
-                    Text(if (clip.flipHorizontal) "Flip H (on)" else "Flip H")
+                    Text(if (clip.flipHorizontal) stringResource(R.string.flip_h_on) else stringResource(R.string.flip_h))
                 }
                 OutlinedButton(onClick = { viewModel.toggleSelectedVideoClipsFlipVertical() }) {
-                    Text(if (clip.flipVertical) "Flip V (on)" else "Flip V")
+                    Text(if (clip.flipVertical) stringResource(R.string.flip_v_on) else stringResource(R.string.flip_v))
                 }
             }
             Spacer(Modifier.height(12.dp))
 
             SettingSlider(
-                label = "Volume",
+                label = stringResource(R.string.volume),
                 valueText = "${(clip.volume * 100).roundToInt()}%",
                 value = clip.volume,
                 range = 0f..VideoClip.MAX_VOLUME,
                 onCommit = { viewModel.setSelectedVideoClipsVolume(it) }
             )
             SettingSlider(
-                label = "Speed",
+                label = stringResource(R.string.speed),
                 valueText = String.format(Locale.US, "%.2fx", clip.speed),
                 value = clip.speed,
                 range = VideoClip.MIN_SPEED..VideoClip.MAX_SPEED,
                 onCommit = { viewModel.setSelectedVideoClipsSpeed(it) }
             )
             SettingSlider(
-                label = "Fade in",
+                label = stringResource(R.string.fade_in),
                 valueText = String.format(Locale.US, "%.1fs", clip.fadeInMs / 1000f),
                 value = clip.fadeInMs.toFloat(),
                 range = 0f..5000f,
                 onCommit = { viewModel.setSelectedVideoClipsFadeIn(it.toLong()) }
             )
             SettingSlider(
-                label = "Fade out",
+                label = stringResource(R.string.fade_out),
                 valueText = String.format(Locale.US, "%.1fs", clip.fadeOutMs / 1000f),
                 value = clip.fadeOutMs.toFloat(),
                 range = 0f..5000f,
                 onCommit = { viewModel.setSelectedVideoClipsFadeOut(it.toLong()) }
             )
             SettingSlider(
-                label = "Brightness",
+                label = stringResource(R.string.brightness),
                 valueText = String.format(Locale.US, "%+.2f", clip.brightness),
                 value = clip.brightness,
                 range = -1f..1f,
                 onCommit = { viewModel.setSelectedVideoClipsBrightness(it) }
             )
             SettingSlider(
-                label = "Contrast",
+                label = stringResource(R.string.contrast),
                 valueText = String.format(Locale.US, "%.2fx", clip.contrast),
                 value = clip.contrast,
                 range = 0f..2f,
                 onCommit = { viewModel.setSelectedVideoClipsContrast(it) }
             )
             SettingSlider(
-                label = "Saturation",
+                label = stringResource(R.string.saturation),
                 valueText = String.format(Locale.US, "%.2fx", clip.saturation),
                 value = clip.saturation,
                 range = 0f..2f,
@@ -1477,7 +1479,7 @@ fun VideoClipSettingsSheet(
             // One-tap color presets, applied to every selected clip
             Spacer(Modifier.height(8.dp))
             Text(
-                "Presets",
+                stringResource(R.string.presets),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -1489,7 +1491,7 @@ fun VideoClipSettingsSheet(
             ) {
                 VideoPreset.VIDEO.forEach { preset ->
                     AssistChip(
-                        text = preset.label,
+                        text = videoPresetLabel(preset),
                         onClick = { viewModel.applyVideoPresetToSelected(preset) }
                     )
                 }
@@ -1498,26 +1500,26 @@ fun VideoClipSettingsSheet(
             // Crop window over the source frame (normalized 0..1)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Crop (source frame)",
+                stringResource(R.string.crop_source),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
             SettingSlider(
-                label = "Left",
+                label = stringResource(R.string.crop_left),
                 valueText = String.format(Locale.US, "%.2f", clip.cropX),
                 value = clip.cropX,
                 range = 0f..1f,
                 onCommit = { viewModel.setSelectedVideoClipsCrop(it, clip.cropY, clip.cropW, clip.cropH) }
             )
             SettingSlider(
-                label = "Top",
+                label = stringResource(R.string.crop_top),
                 valueText = String.format(Locale.US, "%.2f", clip.cropY),
                 value = clip.cropY,
                 range = 0f..1f,
                 onCommit = { viewModel.setSelectedVideoClipsCrop(clip.cropX, it, clip.cropW, clip.cropH) }
             )
             SettingSlider(
-                label = "Width",
+                label = stringResource(R.string.crop_width),
                 valueText = String.format(Locale.US, "%.2f", clip.cropW),
                 value = clip.cropW,
                 // The window must stay inside the frame: max width = 1 - Left
@@ -1525,7 +1527,7 @@ fun VideoClipSettingsSheet(
                 onCommit = { viewModel.setSelectedVideoClipsCrop(clip.cropX, clip.cropY, it, clip.cropH) }
             )
             SettingSlider(
-                label = "Height",
+                label = stringResource(R.string.crop_height),
                 valueText = String.format(Locale.US, "%.2f", clip.cropH),
                 value = clip.cropH,
                 range = 0.05f..(1f - clip.cropY).coerceAtLeast(0.05f),
@@ -1536,19 +1538,19 @@ fun VideoClipSettingsSheet(
             if (isOverlay) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Overlay (picture-in-picture)",
+                    stringResource(R.string.overlay_pip),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
                 SettingSlider(
-                    label = "Opacity",
+                    label = stringResource(R.string.opacity),
                     valueText = "${(clip.opacity * 100).roundToInt()}%",
                     value = clip.opacity,
                     range = 0f..1f,
                     onCommit = { viewModel.setSelectedVideoClipsOpacity(it) }
                 )
                 SettingSlider(
-                    label = "Size",
+                    label = stringResource(R.string.size),
                     valueText = "${(clip.overlayScale * 100).roundToInt()}%",
                     value = clip.overlayScale,
                     range = VideoClip.MIN_OVERLAY_SCALE..VideoClip.MAX_OVERLAY_SCALE,
@@ -1576,10 +1578,10 @@ fun VideoClipSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(onClick = { viewModel.splitSelectedVideoAtPlayhead() }) {
-                    Text("Split")
+                    Text(stringResource(R.string.action_split))
                 }
                 OutlinedButton(onClick = { viewModel.duplicateSelectedVideoClips() }) {
-                    Text("Duplicate")
+                    Text(stringResource(R.string.action_duplicate))
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1588,10 +1590,10 @@ fun VideoClipSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(onClick = { viewModel.resetSelectedVideoClips() }) {
-                    Text("Reset")
+                    Text(stringResource(R.string.action_reset))
                 }
                 OutlinedButton(onClick = onDelete) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                 }
             }
         }

@@ -1,5 +1,6 @@
 package org.videomator.presentation.screen.settings
 
+import org.videomator.R
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -169,9 +170,9 @@ class SettingsViewModel(
         }
         val mb = bytes / (1024.0 * 1024.0)
         _message.value = if (mb >= 0.1) {
-            "Cache cleared (${String.format(java.util.Locale.US, "%.1f", mb)} MB freed)"
+            context.getString(R.string.cache_cleared_mb, String.format(java.util.Locale.US, "%.1f", mb))
         } else {
-            "Cache cleared"
+            context.getString(R.string.cache_cleared)
         }
         return mb
     }
@@ -180,7 +181,7 @@ class SettingsViewModel(
     fun resetSettings(context: Context) {
         appSettingsRepository.resetToDefaults()
         loadSettings(context)
-        _message.value = "Settings reset to defaults"
+        _message.value = context.getString(R.string.settings_reset)
     }
 
     /**

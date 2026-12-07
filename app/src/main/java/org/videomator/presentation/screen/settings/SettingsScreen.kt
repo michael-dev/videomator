@@ -1,5 +1,7 @@
 package org.videomator.presentation.screen.settings
 
+import androidx.compose.ui.res.stringResource
+import org.videomator.R
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -103,10 +105,10 @@ fun SettingsScreen(
     infoMessage?.let { msg ->
         AlertDialog(
             onDismissRequest = { infoMessage = null },
-            title = { Text("Done") },
+            title = { Text(stringResource(R.string.title_done)) },
             text = { Text(msg) },
             confirmButton = {
-                Button(onClick = { infoMessage = null }) { Text("OK") }
+                Button(onClick = { infoMessage = null }) { Text(stringResource(R.string.ok)) }
             }
         )
     }
@@ -115,16 +117,16 @@ fun SettingsScreen(
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            title = { Text("Reset settings") },
-            text = { Text("Restore all settings to their default values? Projects and imported media are not affected.") },
+            title = { Text(stringResource(R.string.reset_settings)) },
+            text = { Text(stringResource(R.string.reset_settings_message)) },
             confirmButton = {
                 Button(onClick = {
                     showResetConfirm = false
                     viewModel.resetSettings(context)
-                }) { Text("Reset") }
+                }) { Text(stringResource(R.string.action_reset)) }
             },
             dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showResetConfirm = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -133,16 +135,16 @@ fun SettingsScreen(
     if (showClearCacheConfirm) {
         AlertDialog(
             onDismissRequest = { showClearCacheConfirm = false },
-            title = { Text("Clear cache") },
-            text = { Text("Delete decoded audio, video thumbnails and temporary renders? Projects and imported media are not affected. Playback may need to re-decode clips afterwards.") },
+            title = { Text(stringResource(R.string.clear_cache)) },
+            text = { Text(stringResource(R.string.clear_cache_message)) },
             confirmButton = {
                 Button(onClick = {
                     showClearCacheConfirm = false
                     viewModel.clearCaches()
-                }) { Text("Clear") }
+                }) { Text(stringResource(R.string.action_clear)) }
             },
             dismissButton = {
-                TextButton(onClick = { showClearCacheConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showClearCacheConfirm = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -150,12 +152,12 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(
                             Icons.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = stringResource(R.string.back)
                         )
                     }
                 },
@@ -305,12 +307,12 @@ private fun SettingsContent(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Appearance Section
-        SettingsSection(title = "Appearance") {
+        SettingsSection(title = stringResource(R.string.appearance)) {
             SettingItem(
-                title = "Theme",
+                title = stringResource(R.string.theme),
                 value = when (settings.themeMode) {
-                    AppSettingsRepository.THEME_DARK -> "Dark"
-                    AppSettingsRepository.THEME_LIGHT -> "Light"
+                    AppSettingsRepository.THEME_DARK -> stringResource(R.string.theme_dark)
+                    AppSettingsRepository.THEME_LIGHT -> stringResource(R.string.theme_light)
                     else -> "System"
                 },
                 onClick = onThemeClick
@@ -320,55 +322,55 @@ private fun SettingsContent(
         // Editor Section
         SettingsSection(title = "Editor") {
             SwitchSettingItem(
-                title = "Autosave",
-                subtitle = "Save the project automatically after each edit",
+                title = stringResource(R.string.autosave),
+                subtitle = stringResource(R.string.autosave_sub),
                 checked = settings.autosaveEnabled,
                 onCheckedChange = onAutosaveChange
             )
             SwitchSettingItem(
-                title = "Snap to grid",
-                subtitle = "New editor sessions start with snapping enabled",
+                title = stringResource(R.string.snap_to_grid),
+                subtitle = stringResource(R.string.snap_to_grid_sub),
                 checked = settings.snapToGridDefault,
                 onCheckedChange = onSnapDefaultChange
             )
             SwitchSettingItem(
-                title = "Waveforms",
-                subtitle = "Draw audio waveforms inside the timeline clips",
+                title = stringResource(R.string.waveforms),
+                subtitle = stringResource(R.string.waveforms_sub),
                 checked = settings.waveformsEnabled,
                 onCheckedChange = onWaveformsChange
             )
         }
 
         // Audio Settings Section
-        SettingsSection(title = "Audio Settings") {
+        SettingsSection(title = stringResource(R.string.audio_settings)) {
             SettingItem(
-                title = "Sample Rate",
+                title = stringResource(R.string.sample_rate),
                 value = "${settings.sampleRate} Hz",
-                subtitle = "Audio sample rate for new projects",
+                subtitle = stringResource(R.string.sample_rate_sub),
                 onClick = onSampleRateClick
             )
 
             SettingItem(
-                title = "Bit Depth",
+                title = stringResource(R.string.bit_depth),
                 value = "${settings.bitDepth}-bit",
-                subtitle = "Audio bit depth for new projects",
+                subtitle = stringResource(R.string.bit_depth_sub),
                 onClick = onBitDepthClick
             )
 
             SettingItem(
-                title = "Channels",
+                title = stringResource(R.string.channels),
                 value = when (settings.channels) {
                     1 -> "Mono"
                     2 -> "Stereo"
-                    else -> "${settings.channels} channels"
+                    else -> stringResource(R.string.n_channels, settings.channels)
                 },
-                subtitle = "Audio channels for new projects",
+                subtitle = stringResource(R.string.channels_sub),
                 onClick = onChannelsClick
             )
         }
 
         // Storage Section
-        SettingsSection(title = "Storage") {
+        SettingsSection(title = stringResource(R.string.storage)) {
             // Full path on its own line (wraps, selectable to copy) — a single
             // ellipsized line would hide most of a long app-specific path.
             Column(
@@ -378,39 +380,39 @@ private fun SettingsContent(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = "Projects Directory",
+                    text = stringResource(R.string.projects_directory),
                     style = MaterialTheme.typography.titleMedium
                 )
                 SelectionContainer {
                     Text(
-                        text = settings.projectsDirectory ?: "Not set",
+                        text = settings.projectsDirectory ?: stringResource(R.string.not_set),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                     )
                 }
             }
             SettingItem(
-                title = "Clear cache",
+                title = stringResource(R.string.clear_cache),
                 value = "",
-                subtitle = "Decoded audio, thumbnails and temporary renders",
+                subtitle = stringResource(R.string.clear_cache_sub),
                 onClick = onClearCacheClick
             )
             SettingItem(
-                title = "Reset settings",
+                title = stringResource(R.string.reset_settings),
                 value = "",
-                subtitle = "Restore all preferences to their defaults",
+                subtitle = stringResource(R.string.reset_settings_sub),
                 onClick = onResetClick
             )
         }
 
         // Information Section
-        SettingsSection(title = "Information") {
+        SettingsSection(title = stringResource(R.string.information)) {
             InfoItem(
-                title = "App Version",
+                title = stringResource(R.string.app_version),
                 value = BuildConfig.VERSION_NAME
             )
             InfoItem(
-                title = "License",
+                title = stringResource(R.string.license),
                 value = "AGPL-3.0-only"
             )
         }
@@ -423,22 +425,22 @@ private fun SettingsContent(
                 onClick = { onOpenLink("https://naxod.com/videomator/") }
             )
             LinkItem(
-                title = "Source code",
+                title = stringResource(R.string.source_code),
                 value = "git.naxod.com/luca/videomator",
                 onClick = { onOpenLink("https://git.naxod.com/luca/videomator") }
             )
             LinkItem(
-                title = "Donate — Liberapay",
+                title = stringResource(R.string.donate_liberapay),
                 value = "liberapay.com/Naxod",
                 onClick = { onOpenLink("https://liberapay.com/Naxod/") }
             )
             LinkItem(
-                title = "Donate — Ko-fi",
+                title = stringResource(R.string.donate_kofi),
                 value = "ko-fi.com/naxod",
                 onClick = { onOpenLink("https://ko-fi.com/naxod") }
             )
             LinkItem(
-                title = "Contact",
+                title = stringResource(R.string.contact),
                 value = "lab@naxod.com",
                 onClick = { onOpenLink("mailto:lab@naxod.com") }
             )
@@ -528,7 +530,7 @@ private fun SettingItem(
 
             Icon(
                 Icons.Filled.MoreVert,
-                contentDescription = "Edit",
+                contentDescription = stringResource(R.string.edit),
                 tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
             )
         }
@@ -569,7 +571,7 @@ private fun LinkItem(
         }
         Icon(
             Icons.Filled.OpenInNew,
-            contentDescription = "Open link",
+            contentDescription = stringResource(R.string.open_link),
             tint = MaterialTheme.colorScheme.primary
         )
     }
@@ -670,7 +672,7 @@ private fun ErrorView(
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            "Error: $message",
+            stringResource(R.string.error_with_message, message),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.error
         )
@@ -678,7 +680,7 @@ private fun ErrorView(
         Spacer(modifier = Modifier.height(16.dp))
 
         androidx.compose.material3.Button(onClick = onRetry) {
-            Text("Retry")
+            Text(stringResource(R.string.action_retry))
         }
     }
 }
@@ -698,12 +700,12 @@ private fun ThemePickerDialog(
 ) {
     val options = listOf(
         AppSettingsRepository.THEME_SYSTEM to "System",
-        AppSettingsRepository.THEME_DARK to "Dark",
-        AppSettingsRepository.THEME_LIGHT to "Light",
+        AppSettingsRepository.THEME_DARK to stringResource(R.string.theme_dark),
+        AppSettingsRepository.THEME_LIGHT to stringResource(R.string.theme_light),
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Select Theme") },
+        title = { Text(stringResource(R.string.select_theme)) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -730,7 +732,7 @@ private fun ThemePickerDialog(
         },
         confirmButton = {
             Button(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -748,7 +750,7 @@ private fun SampleRatePickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Select Sample Rate") },
+        title = { Text(stringResource(R.string.select_sample_rate)) },
         text = {
             // Scrollable: the option lists (12 sample rates, ...) are taller
             // than the screen on small devices, and without scroll the bottom
@@ -782,7 +784,7 @@ private fun SampleRatePickerDialog(
         },
         confirmButton = {
             Button(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -800,7 +802,7 @@ private fun BitDepthPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Select Bit Depth") },
+        title = { Text(stringResource(R.string.select_bit_depth)) },
         text = {
             Column(
                 modifier = Modifier
@@ -831,7 +833,7 @@ private fun BitDepthPickerDialog(
         },
         confirmButton = {
             Button(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -849,7 +851,7 @@ private fun ChannelsPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Select Channels") },
+        title = { Text(stringResource(R.string.select_channels)) },
         text = {
             Column(
                 modifier = Modifier
@@ -861,7 +863,7 @@ private fun ChannelsPickerDialog(
                     val channelLabel = when (channels) {
                         1 -> "Mono"
                         2 -> "Stereo"
-                        else -> "$channels channels"
+                        else -> stringResource(R.string.n_channels, channels)
                     }
 
                     Row(
@@ -886,7 +888,7 @@ private fun ChannelsPickerDialog(
         },
         confirmButton = {
             Button(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
