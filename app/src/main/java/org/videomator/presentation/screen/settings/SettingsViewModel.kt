@@ -81,7 +81,7 @@ class SettingsViewModel(
                 emit(settings)
             } catch (e: Exception) {
                 _uiState.value = SettingsUiState.Error(
-                    e.message ?: "Failed to load settings"
+                    e.message ?: AppModule.appContext.getString(R.string.failed_load_settings)
                 )
             }
         }

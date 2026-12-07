@@ -39,8 +39,7 @@
     <string name="clear_selection">Auswahl aufheben</string>
     <string name="clip_functions">Clip-Funktionen (Lautstärke, Tonhöhe, Geschwindigkeit, Blenden)</string>
     <string name="clip_summary">%1$s • %2$d ausgewählt</string>
-    <string name="clips_layers">%1$d Clips · %2$d Ebenen</string>
-    <string name="confirm_delete_n_projects">%1$d Projekt(e) wirklich löschen? Das kann nicht rückgängig gemacht werden.</string>
+    <string name="clips_layers">%1$s · %2$s</string>
     <string name="confirm_delete_project">„%1$s“ wirklich löschen? Das kann nicht rückgängig gemacht werden.</string>
     <string name="contact">Kontakt</string>
     <string name="contrast">Kontrast</string>
@@ -51,7 +50,6 @@
     <string name="crop_source">Zuschneiden (Quellbild)</string>
     <string name="crop_top">Oben</string>
     <string name="crop_width">Breite</string>
-    <string name="delete_clips_message">%1$d ausgewählte Clip(s) löschen?</string>
     <string name="delete_clips_title">Clips löschen</string>
     <string name="delete_n_projects">%1$d Projekte löschen</string>
     <string name="delete_project_title">Projekt löschen</string>
@@ -61,7 +59,6 @@
     <string name="discard">Verwerfen</string>
     <string name="donate_kofi">Spenden — Ko-fi</string>
     <string name="donate_liberapay">Spenden — Liberapay</string>
-    <string name="duplicate_name">%1$s Kopie</string>
     <string name="duplicate_selected">Auswahl duplizieren</string>
     <string name="edit">Bearbeiten</string>
     <string name="elapsed">Vergangen %1$s</string>
@@ -69,7 +66,42 @@
     <string name="encoding_x">%1$s wird kodiert …</string>
     <string name="enter_new_name">Neuer Name:</string>
     <string name="enter_project_name">Projektname:</string>
+    <string name="err_cancelled">Vorgang abgebrochen: %1$s</string>
+    <string name="err_clip_not_found">Clip nicht gefunden: %1$s</string>
+    <string name="err_clip_out_of_bounds">Clip liegt außerhalb des gültigen Bereichs</string>
+    <string name="err_clips_overlap">Clips überlappen sich</string>
+    <string name="err_decode_audio">Audiodatei konnte nicht dekodiert werden</string>
+    <string name="err_decode_video">Video konnte nicht dekodiert werden: %1$s</string>
+    <string name="err_encode_video">Video-Kodierung fehlgeschlagen: %1$s</string>
+    <string name="err_file_exists">Datei existiert bereits: %1$s</string>
+    <string name="err_file_not_found">Datei nicht gefunden: %1$s</string>
+    <string name="err_invalid_clip_position">Ungültige Clip-Position: %1$s</string>
+    <string name="err_invalid_format">Ungültiges Format: %1$s</string>
+    <string name="err_invalid_parameters">Ungültige Parameter: %1$s</string>
+    <string name="err_invalid_playback_position">Ungültige Abspielposition</string>
+    <string name="err_invalid_project_name">Ungültiger Projektname: %1$s</string>
+    <string name="err_max_tracks">Maximale Anzahl an Spuren erreicht (%1$d)</string>
     <string name="err_mic_denied">Mikrofonzugriff verweigert</string>
+    <string name="err_mux">Ausgabedatei konnte nicht geschrieben werden: %1$s</string>
+    <string name="err_no_audio_to_play">Keine Audiodateien zum Abspielen</string>
+    <string name="err_no_video_clips">Keine Videoclips zum Exportieren</string>
+    <string name="err_no_video_track">Das Projekt hat keine Videospur</string>
+    <string name="err_permission_denied">Keine Berechtigung für: %1$s</string>
+    <string name="err_playback">Wiedergabefehler: %1$s</string>
+    <string name="err_processing_failed">Verarbeitung fehlgeschlagen: %1$s</string>
+    <string name="err_read_failed">Datei konnte nicht gelesen werden: %1$s</string>
+    <string name="err_render_video">Video-Rendering fehlgeschlagen: %1$s</string>
+    <string name="err_save_project">Projekt konnte nicht gespeichert werden</string>
+    <string name="err_thumbnail">Vorschaubild konnte nicht erstellt werden: %1$s</string>
+    <string name="err_timeout">Zeitüberschreitung: %1$s</string>
+    <string name="err_track_not_found">Spur nicht gefunden: %1$d</string>
+    <string name="err_unknown">Ein unbekannter Fehler ist aufgetreten</string>
+    <string name="err_unknown_detail">Unbekannter Fehler: %1$s</string>
+    <string name="err_unsupported_codec">Nicht unterstützter Videocodec: %1$s</string>
+    <string name="err_unsupported_format">Nicht unterstütztes Format: %1$s</string>
+    <string name="err_video_invalid_format">Ungültiges Videoformat: %1$s</string>
+    <string name="err_video_not_found">Videodatei nicht gefunden: %1$s</string>
+    <string name="err_write_failed">Datei konnte nicht geschrieben werden: %1$s</string>
     <string name="error_with_message">Fehler: %1$s</string>
     <string name="exit_fullscreen">Vollbild beenden, zurück zur Zeitleiste</string>
     <string name="export">Exportieren</string>
@@ -87,7 +119,9 @@
     <string name="failed_delete_project">Projekt konnte nicht gelöscht werden</string>
     <string name="failed_delete_projects">Projekte konnten nicht gelöscht werden</string>
     <string name="failed_duplicate_project">Projekt konnte nicht dupliziert werden</string>
+    <string name="failed_load_projects">Projekte konnten nicht geladen werden</string>
     <string name="failed_load_project">Projekt konnte nicht geladen werden</string>
+    <string name="failed_load_settings">Einstellungen konnten nicht geladen werden</string>
     <string name="failed_rename_project">Projekt konnte nicht umbenannt werden</string>
     <string name="fit_project">Ganzes Projekt einpassen</string>
     <string name="flip_h">Spiegeln H</string>
@@ -107,6 +141,7 @@
     <string name="importing_image">Bild wird importiert …</string>
     <string name="importing_video">Video wird importiert …</string>
     <string name="information">Informationen</string>
+    <string name="layer">Ebene</string>
     <string name="license">Lizenz</string>
     <string name="loop_end_hint">Abspielkopf nach vorne bewegen, um das Schleifenende (B) zu setzen</string>
     <string name="merge_failed">Zusammenführen fehlgeschlagen</string>
@@ -122,7 +157,6 @@
     <string name="more">Mehr</string>
     <string name="mute">Stumm</string>
     <string name="n_channels">%1$d Kanäle</string>
-    <string name="n_clips">%1$d Clips</string>
     <string name="n_selected">%1$d ausgewählt</string>
     <string name="name_copy">%1$s (Kopie)</string>
     <string name="need_base_video">Zuerst ein Video importieren: Bild-Overlays (PiP) brauchen ein Basisvideo</string>
@@ -170,7 +204,7 @@
     <string name="project_not_found">Projekt nicht gefunden: %1$s</string>
     <string name="project_saved">Projekt gespeichert</string>
     <string name="project_settings">Projekteinstellungen</string>
-    <string name="project_summary">%1$d Spuren • %2$d Clips • %3$s</string>
+    <string name="project_summary">%1$s • %2$s • %3$s</string>
     <string name="projects_directory">Projektverzeichnis</string>
     <string name="quality_high">Hoch</string>
     <string name="quality_low">Niedrig</string>
@@ -241,8 +275,29 @@
     <string name="wav_lossless">WAV (verlustfrei)</string>
     <string name="waveforms">Wellenformen</string>
     <string name="waveforms_sub">Audio-Wellenformen in den Clips der Zeitleiste anzeigen</string>
+    <string name="website">Webseite</string>
     <string name="working">Wird bearbeitet …</string>
     <string name="zoom_in">Vergrößern</string>
     <string name="zoom_out">Verkleinern</string>
     <string name="zoom_to_selection">Auf Auswahl zoomen</string>
+    <plurals name="confirm_delete_n_projects">
+        <item quantity="one">%1$d Projekt wirklich löschen? Das kann nicht rückgängig gemacht werden.</item>
+        <item quantity="other">%1$d Projekte wirklich löschen? Das kann nicht rückgängig gemacht werden.</item>
+    </plurals>
+    <plurals name="delete_clips_message">
+        <item quantity="one">%1$d ausgewählten Clip löschen?</item>
+        <item quantity="other">%1$d ausgewählte Clips löschen?</item>
+    </plurals>
+    <plurals name="n_clips">
+        <item quantity="one">%1$d Clip</item>
+        <item quantity="other">%1$d Clips</item>
+    </plurals>
+    <plurals name="n_layers">
+        <item quantity="one">%1$d Ebene</item>
+        <item quantity="other">%1$d Ebenen</item>
+    </plurals>
+    <plurals name="n_tracks">
+        <item quantity="one">%1$d Spur</item>
+        <item quantity="other">%1$d Spuren</item>
+    </plurals>
 </resources>

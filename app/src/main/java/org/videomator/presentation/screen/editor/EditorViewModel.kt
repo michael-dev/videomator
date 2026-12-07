@@ -1,6 +1,7 @@
 package org.videomator.presentation.screen.editor
 
 import org.videomator.R
+import org.videomator.presentation.localizedMessage
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -835,7 +836,7 @@ class EditorViewModel(
             }.onError { error ->
                 // Operational errors (import/merge/record) surface as a
                 // one-shot message, not as a full-screen error
-                _messages.value = error.userMessage()
+                _messages.value = error.localizedMessage(appModule.appContext)
             }
         }
     }
@@ -1463,7 +1464,7 @@ class EditorViewModel(
             _messages.value = str(R.string.recording_added)
             _selectedDropPoint.value = null
         }.onError { error ->
-            _messages.value = error.userMessage()
+            _messages.value = error.localizedMessage(appModule.appContext)
         }
     }
 
@@ -1902,7 +1903,7 @@ class EditorViewModel(
             }.onError { error ->
                 // Operational errors (import/merge/record) surface as a
                 // one-shot message, not as a full-screen error
-                _messages.value = error.userMessage()
+                _messages.value = error.localizedMessage(appModule.appContext)
             }
         }
     }
@@ -2004,7 +2005,7 @@ class EditorViewModel(
                 _selectedVideoDropPoint.value = null
             }
         }.onError { error ->
-            _messages.value = error.userMessage()
+            _messages.value = error.localizedMessage(appModule.appContext)
         }
     }
 
@@ -2424,7 +2425,7 @@ class EditorViewModel(
                 }
                 val mergedPath = result.getOrNull()
                 if (mergedPath == null) {
-                    _messages.value = result.errorOrNull()?.userMessage() ?: str(R.string.merge_failed)
+                    _messages.value = result.errorOrNull()?.localizedMessage(appModule.appContext) ?: str(R.string.merge_failed)
                     return@launch
                 }
                 val info = withContext(Dispatchers.IO) {
@@ -2672,7 +2673,7 @@ class EditorViewModel(
                 }
                 val path = result.getOrNull()
                 if (path == null) {
-                    _messages.value = result.errorOrNull()?.userMessage() ?: str(R.string.export_failed)
+                    _messages.value = result.errorOrNull()?.localizedMessage(appModule.appContext) ?: str(R.string.export_failed)
                     return@launch
                 }
 

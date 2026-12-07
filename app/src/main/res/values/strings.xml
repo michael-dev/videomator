@@ -39,8 +39,7 @@
     <string name="clear_selection">Clear selection</string>
     <string name="clip_functions">Clip functions (volume, pitch, speed, fades)</string>
     <string name="clip_summary">%1$s • %2$d selected</string>
-    <string name="clips_layers">%1$d clips · %2$d layers</string>
-    <string name="confirm_delete_n_projects">Are you sure you want to delete %1$d project(s)? This action cannot be undone.</string>
+    <string name="clips_layers">%1$s · %2$s</string>
     <string name="confirm_delete_project">Are you sure you want to delete \"%1$s\"? This action cannot be undone.</string>
     <string name="contact">Contact</string>
     <string name="contrast">Contrast</string>
@@ -51,7 +50,6 @@
     <string name="crop_source">Crop (source frame)</string>
     <string name="crop_top">Top</string>
     <string name="crop_width">Width</string>
-    <string name="delete_clips_message">Delete %1$d selected clip(s)?</string>
     <string name="delete_clips_title">Delete clips</string>
     <string name="delete_n_projects">Delete %1$d Projects</string>
     <string name="delete_project_title">Delete Project</string>
@@ -61,7 +59,6 @@
     <string name="discard">Discard</string>
     <string name="donate_kofi">Donate — Ko-fi</string>
     <string name="donate_liberapay">Donate — Liberapay</string>
-    <string name="duplicate_name">%1$s copy</string>
     <string name="duplicate_selected">Duplicate selected</string>
     <string name="edit">Edit</string>
     <string name="elapsed">Elapsed %1$s</string>
@@ -69,7 +66,42 @@
     <string name="encoding_x">Encoding %1$s…</string>
     <string name="enter_new_name">Enter the new name:</string>
     <string name="enter_project_name">Enter project name:</string>
+    <string name="err_cancelled">Operation cancelled: %1$s</string>
+    <string name="err_clip_not_found">Clip not found: %1$s</string>
+    <string name="err_clip_out_of_bounds">Clip out of bounds</string>
+    <string name="err_clips_overlap">Clips overlap</string>
+    <string name="err_decode_audio">Failed to decode audio file</string>
+    <string name="err_decode_video">Failed to decode video: %1$s</string>
+    <string name="err_encode_video">Video encoding failed: %1$s</string>
+    <string name="err_file_exists">File already exists: %1$s</string>
+    <string name="err_file_not_found">File not found: %1$s</string>
+    <string name="err_invalid_clip_position">Invalid clip position: %1$s</string>
+    <string name="err_invalid_format">Invalid format: %1$s</string>
+    <string name="err_invalid_parameters">Invalid parameters: %1$s</string>
+    <string name="err_invalid_playback_position">Invalid playback position</string>
+    <string name="err_invalid_project_name">Invalid project name: %1$s</string>
+    <string name="err_max_tracks">Maximum tracks reached (%1$d)</string>
     <string name="err_mic_denied">Microphone permission denied</string>
+    <string name="err_mux">Failed to write output file: %1$s</string>
+    <string name="err_no_audio_to_play">No audio files to play</string>
+    <string name="err_no_video_clips">No video clips to export</string>
+    <string name="err_no_video_track">The project has no video track</string>
+    <string name="err_permission_denied">Permission denied for: %1$s</string>
+    <string name="err_playback">Playback error: %1$s</string>
+    <string name="err_processing_failed">Processing failed: %1$s</string>
+    <string name="err_read_failed">Failed to read file: %1$s</string>
+    <string name="err_render_video">Video rendering failed: %1$s</string>
+    <string name="err_save_project">Failed to save project</string>
+    <string name="err_thumbnail">Failed to generate thumbnail: %1$s</string>
+    <string name="err_timeout">Operation timed out: %1$s</string>
+    <string name="err_track_not_found">Track not found: %1$d</string>
+    <string name="err_unknown">An unknown error occurred</string>
+    <string name="err_unknown_detail">An unknown error occurred: %1$s</string>
+    <string name="err_unsupported_codec">Unsupported video codec: %1$s</string>
+    <string name="err_unsupported_format">Unsupported format: %1$s</string>
+    <string name="err_video_invalid_format">Invalid video format: %1$s</string>
+    <string name="err_video_not_found">Video file not found: %1$s</string>
+    <string name="err_write_failed">Failed to write file: %1$s</string>
     <string name="error_with_message">Error: %1$s</string>
     <string name="exit_fullscreen">Exit fullscreen, back to timeline</string>
     <string name="export">Export</string>
@@ -87,7 +119,9 @@
     <string name="failed_delete_project">Failed to delete project</string>
     <string name="failed_delete_projects">Failed to delete projects</string>
     <string name="failed_duplicate_project">Failed to duplicate project</string>
+    <string name="failed_load_projects">Failed to load projects</string>
     <string name="failed_load_project">Failed to load project</string>
+    <string name="failed_load_settings">Failed to load settings</string>
     <string name="failed_rename_project">Failed to rename project</string>
     <string name="fit_project">Fit whole project</string>
     <string name="flip_h">Flip H</string>
@@ -107,6 +141,7 @@
     <string name="importing_image">Importing image…</string>
     <string name="importing_video">Importing video…</string>
     <string name="information">Information</string>
+    <string name="layer">Layer</string>
     <string name="license">License</string>
     <string name="loop_end_hint">Move the playhead forward to set the loop end (B)</string>
     <string name="merge_failed">Merge failed</string>
@@ -122,7 +157,6 @@
     <string name="more">More</string>
     <string name="mute">Mute</string>
     <string name="n_channels">%1$d channels</string>
-    <string name="n_clips">%1$d clips</string>
     <string name="n_selected">%1$d selected</string>
     <string name="name_copy">%1$s (copy)</string>
     <string name="need_base_video">Import a video first: image overlays (PiP) need a base video</string>
@@ -170,7 +204,7 @@
     <string name="project_not_found">Project not found: %1$s</string>
     <string name="project_saved">Project saved</string>
     <string name="project_settings">Project settings</string>
-    <string name="project_summary">%1$d tracks • %2$d clips • %3$s</string>
+    <string name="project_summary">%1$s • %2$s • %3$s</string>
     <string name="projects_directory">Projects Directory</string>
     <string name="quality_high">High</string>
     <string name="quality_low">Low</string>
@@ -241,8 +275,29 @@
     <string name="wav_lossless">WAV (lossless)</string>
     <string name="waveforms">Waveforms</string>
     <string name="waveforms_sub">Draw audio waveforms inside the timeline clips</string>
+    <string name="website">Website</string>
     <string name="working">Working…</string>
     <string name="zoom_in">Zoom in</string>
     <string name="zoom_out">Zoom out</string>
     <string name="zoom_to_selection">Zoom to selection</string>
+    <plurals name="confirm_delete_n_projects">
+        <item quantity="one">Are you sure you want to delete %1$d project? This action cannot be undone.</item>
+        <item quantity="other">Are you sure you want to delete %1$d projects? This action cannot be undone.</item>
+    </plurals>
+    <plurals name="delete_clips_message">
+        <item quantity="one">Delete %1$d selected clip?</item>
+        <item quantity="other">Delete %1$d selected clips?</item>
+    </plurals>
+    <plurals name="n_clips">
+        <item quantity="one">%1$d clip</item>
+        <item quantity="other">%1$d clips</item>
+    </plurals>
+    <plurals name="n_layers">
+        <item quantity="one">%1$d layer</item>
+        <item quantity="other">%1$d layers</item>
+    </plurals>
+    <plurals name="n_tracks">
+        <item quantity="one">%1$d track</item>
+        <item quantity="other">%1$d tracks</item>
+    </plurals>
 </resources>

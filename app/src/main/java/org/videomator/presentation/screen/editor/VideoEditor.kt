@@ -1,6 +1,7 @@
 package org.videomator.presentation.screen.editor
 
 import androidx.compose.ui.res.stringResource
+import org.videomator.presentation.quantityString
 import org.videomator.R
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
@@ -733,13 +734,14 @@ fun VideoTimelineArea(
                     .fillMaxHeight()
                     .verticalScroll(vScroll)
             ) {
+                val layerWord = stringResource(R.string.layer)
                 laneItems.forEachIndexed { pos, (isVideo, idx) ->
                     if (isVideo) {
                         val track = project.videoTracks[idx]
                         VideoTrackHeader(
                             track = track,
                             displayName = laneDisplayName(
-                                track.name, pos, track.clips.isNotEmpty(), idx, isVideo = true,
+                                track.name, pos, track.clips.isNotEmpty(), idx, isVideo = true, layerWord = layerWord,
                             ),
                             selected = track.id == selectedVideoTrackId,
                             height = trackHeight,
@@ -752,7 +754,7 @@ fun VideoTimelineArea(
                         TrackHeader(
                             track = track,
                             displayName = laneDisplayName(
-                                track.name, pos, track.clips.isNotEmpty(), idx, isVideo = false,
+                                track.name, pos, track.clips.isNotEmpty(), idx, isVideo = false, layerWord = layerWord,
                             ),
                             selected = track.id == selectedTrackId,
                             height = trackHeight,
@@ -1107,7 +1109,7 @@ private fun VideoTrackHeader(
             )
             if (!isEmpty) {
                 Text(
-                    stringResource(R.string.n_clips, track.clips.size),
+                    quantityString(R.plurals.n_clips, track.clips.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFF9E9E9E)
                 )
