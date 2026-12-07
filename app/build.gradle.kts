@@ -21,6 +21,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Installs next to the F-Droid release for testing
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
