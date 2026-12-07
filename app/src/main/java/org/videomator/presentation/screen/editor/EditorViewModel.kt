@@ -1686,7 +1686,6 @@ class EditorViewModel(
                 sourceMs = sourceMs,
                 isPlaying = playing,
                 clipId = clip.id,
-                rotation = clip.totalRotation,
                 userRotation = clip.normalizedRotation,
                 flipHorizontal = clip.flipHorizontal,
                 flipVertical = clip.flipVertical,
@@ -2724,8 +2723,6 @@ data class VideoPreviewState(
     val sourceMs: Long,
     val isPlaying: Boolean,
     val clipId: String?,
-    /** Total rotation to display the clip upright (source metadata + user). */
-    val rotation: Int = 0,
     /**
      * User rotation only (0/90/180/270). The preview player already renders
      * the source rotation metadata itself, so the preview applies just this.

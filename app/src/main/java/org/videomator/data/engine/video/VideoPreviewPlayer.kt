@@ -67,14 +67,6 @@ class VideoPreviewPlayer(
     /** Current playback position inside the current clip, in milliseconds. */
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
-    private val _videoSize = MutableStateFlow<Pair<Int, Int>?>(null)
-    /**
-     * Video dimensions reported by MediaPlayer after prepare. When the player
-     * already applies the rotation metadata these are the display (rotated)
-     * dimensions; otherwise they are the raw frame dimensions.
-     */
-    val videoSize: StateFlow<Pair<Int, Int>?> = _videoSize.asStateFlow()
-
     /** Path of the clip currently loaded in the player. */
     val currentClipPath: String?
         get() = currentPath
@@ -233,7 +225,6 @@ class VideoPreviewPlayer(
                 true
             }
             Log.d(TAG, "MediaPlayer video size: ${mp.videoWidth}x${mp.videoHeight}")
-            _videoSize.value = mp.videoWidth to mp.videoHeight
             mp.seekToExactFrame(sourceMs)
             _positionMs.value = sourceMs
             mediaPlayer = mp
@@ -326,6 +317,5 @@ class VideoPreviewPlayer(
         currentPath = null
         _isPlaying.value = false
         _positionMs.value = 0L
-        _videoSize.value = null
     }
 }
