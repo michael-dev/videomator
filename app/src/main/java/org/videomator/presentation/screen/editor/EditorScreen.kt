@@ -122,6 +122,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.videomator.data.engine.playback.AudioPcmCache
 import org.videomator.domain.model.audio.ClipPreset
+import org.videomator.presentation.EditorTool
+import org.videomator.presentation.LocalSimpleMode
 import org.videomator.domain.model.audio.Project
 import org.videomator.domain.model.state.TimelineMarker
 import org.videomator.domain.model.audio.Track
@@ -1080,6 +1082,8 @@ internal fun EditToolbar(
     onZoomToSelection: () -> Unit,
 ) {
     val hasSelection = selectionCount > 0
+    // Simple mode hides the pro tools (see EditorTool)
+    val simple = LocalSimpleMode.current
     Surface(tonalElevation = 2.dp) {
         Row(
             modifier = Modifier
@@ -1108,8 +1112,10 @@ internal fun EditToolbar(
             IconButton(onClick = onSplit, enabled = hasSelection && canSplit, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Filled.ContentCut, contentDescription = stringResource(R.string.split_at_playhead))
             }
-            IconButton(onClick = onMerge, enabled = hasSelection && canMerge, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.CallMerge, contentDescription = stringResource(R.string.merge_selected))
+            if (EditorTool.MERGE.isVisible(simple)) {
+                IconButton(onClick = onMerge, enabled = hasSelection && canMerge, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.CallMerge, contentDescription = stringResource(R.string.merge_selected))
+                }
             }
             IconButton(onClick = onDuplicateSelected, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.duplicate_selected))
@@ -1122,11 +1128,13 @@ internal fun EditToolbar(
                 )
             }
             // Fine positioning of the selection by one grid step
-            IconButton(onClick = onNudgeBack, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ChevronLeft, contentDescription = stringResource(R.string.nudge_left))
-            }
-            IconButton(onClick = onNudgeForward, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ChevronRight, contentDescription = stringResource(R.string.nudge_right))
+            if (EditorTool.NUDGE.isVisible(simple)) {
+                IconButton(onClick = onNudgeBack, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ChevronLeft, contentDescription = stringResource(R.string.nudge_left))
+                }
+                IconButton(onClick = onNudgeForward, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ChevronRight, contentDescription = stringResource(R.string.nudge_right))
+                }
             }
             IconButton(
                 onClick = onOpenClipSettings,
@@ -1138,8 +1146,10 @@ internal fun EditToolbar(
                     contentDescription = stringResource(R.string.clip_functions),
                 )
             }
-            IconButton(onClick = onZoomToSelection, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Crop, contentDescription = stringResource(R.string.zoom_to_selection))
+            if (EditorTool.ZOOM_TO_SELECTION.isVisible(simple)) {
+                IconButton(onClick = onZoomToSelection, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Crop, contentDescription = stringResource(R.string.zoom_to_selection))
+                }
             }
 
             ToolbarDivider()
@@ -1148,10 +1158,12 @@ internal fun EditToolbar(
             IconButton(onClick = onRecord, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Filled.Mic, contentDescription = stringResource(R.string.record_audio))
             }
-            IconButton(onClick = onAddMarker, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Flag, contentDescription = stringResource(R.string.add_marker))
+            if (EditorTool.MARKERS.isVisible(simple)) {
+                IconButton(onClick = onAddMarker, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Flag, contentDescription = stringResource(R.string.add_marker))
+                }
             }
-            IconButton(onClick = onToggleMetronome, modifier = Modifier.size(36.dp)) {
+            if (EditorTool.METRONOME.isVisible(simple)) IconButton(onClick = onToggleMetronome, modifier = Modifier.size(36.dp)) {
                 Icon(
                     Icons.Filled.MusicNote,
                     contentDescription = stringResource(R.string.metronome),
@@ -1162,20 +1174,25 @@ internal fun EditToolbar(
                     }
                 )
             }
-            // A-B loop marks at the playhead
-            TextButton(onClick = onToggleLoopStart, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("A${loopRange?.let { " " + formatTimeMs(it.first) } ?: ""}")
-            }
-            TextButton(onClick = onToggleLoopEnd, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("B${loopRange?.let { " " + formatTimeMs(it.second) } ?: ""}")
+            // A-B loop marks at the playhead (an active loop stays
+            // clearable even in simple mode, so it can never get stuck)
+            if (EditorTool.AB_LOOP.isVisible(simple)) {
+                TextButton(onClick = onToggleLoopStart, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("A${loopRange?.let { " " + formatTimeMs(it.first) } ?: ""}")
+                }
+                TextButton(onClick = onToggleLoopEnd, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("B${loopRange?.let { " " + formatTimeMs(it.second) } ?: ""}")
+                }
             }
             if (loopRange != null) {
                 IconButton(onClick = onClearLoop, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.clear_loop))
                 }
             }
-            TextButton(onClick = onToggleSnap, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text(if (snapEnabled) stringResource(R.string.snap_on) else stringResource(R.string.snap_off))
+            if (EditorTool.SNAP_TOGGLE.isVisible(simple)) {
+                TextButton(onClick = onToggleSnap, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(if (snapEnabled) stringResource(R.string.snap_on) else stringResource(R.string.snap_off))
+                }
             }
 
             ToolbarDivider()
@@ -2502,6 +2519,7 @@ private fun ProjectSettingsDialog(
     var frameRate by remember(project.id) { mutableStateOf(project.frameRate) }
     var tempo by remember(project.id) { mutableStateOf(project.tempo) }
     var quality by remember(project.id) { mutableStateOf(project.exportQualityScale) }
+    val simple = LocalSimpleMode.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2554,12 +2572,12 @@ private fun ProjectSettingsDialog(
                             Text(label, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    Text(
+                    if (EditorTool.FRAME_RATE.isVisible(simple)) Text(
                         stringResource(R.string.frame_rate),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    listOf(24, 25, 30, 50, 60).forEach { fps ->
+                    if (EditorTool.FRAME_RATE.isVisible(simple)) listOf(24, 25, 30, 50, 60).forEach { fps ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2576,7 +2594,8 @@ private fun ProjectSettingsDialog(
                     }
                 }
 
-                // Tempo (drives the metronome)
+                // Tempo (drives the metronome) and export quality: pro settings
+                if (!simple) {
                 Text(
                     "Tempo",
                     style = MaterialTheme.typography.labelLarge,
@@ -2611,6 +2630,7 @@ private fun ProjectSettingsDialog(
                         Text(qualityLabel(scale, label), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+                } // !simple
             }
         },
         confirmButton = {
@@ -2667,7 +2687,7 @@ private fun TrackSettingsSheet(
                 range = 0f..2f,
                 onCommit = { viewModel.setTrackVolume(track.id, it) }
             )
-            SettingSlider(
+            if (EditorTool.TRACK_PAN.isVisible(LocalSimpleMode.current)) SettingSlider(
                 label = stringResource(R.string.pan),
                 valueText = when {
                     track.pan < -0.5f -> "L ${track.pan}"
@@ -2766,7 +2786,7 @@ private fun ClipSettingsSheet(
                 range = 0f..TrackClip.MAX_VOLUME,
                 onCommit = { viewModel.setSelectedClipsVolume(it) }
             )
-            SettingSlider(
+            if (EditorTool.PITCH.isVisible(LocalSimpleMode.current)) SettingSlider(
                 label = stringResource(R.string.pitch),
                 valueText = if (clip.pitch == 0f) "0 st" else "${clip.pitch.roundToInt()} st",
                 value = clip.pitch,

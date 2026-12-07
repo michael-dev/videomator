@@ -67,6 +67,28 @@ interface AppSettingsRepository {
     val metronomeEnabledFlow: StateFlow<Boolean>
 
     // ====================================================================
+    // Simple mode / onboarding (school-friendly UI)
+    // ====================================================================
+
+    /** Whether the simplified editor (pro tools hidden) is active. */
+    fun getSimpleModeEnabled(): Boolean
+
+    /** Enables/disables the simplified editor. */
+    fun setSimpleModeEnabled(enabled: Boolean)
+
+    /** Reactive simple-mode flag. */
+    val simpleModeEnabledFlow: StateFlow<Boolean>
+
+    /** Whether the first-start introduction has been shown (or skipped). */
+    fun getOnboardingShown(): Boolean
+
+    /** Marks the introduction as shown; false shows it again. */
+    fun setOnboardingShown(shown: Boolean)
+
+    /** Reactive onboarding flag (false = introduction should be shown). */
+    val onboardingShownFlow: StateFlow<Boolean>
+
+    // ====================================================================
     // Audio defaults (for new projects / exports)
     // ====================================================================
 

@@ -300,4 +300,28 @@
         <item quantity="one">%1$d Spur</item>
         <item quantity="other">%1$d Spuren</item>
     </plurals>
+
+    <!-- Einfacher Modus & Einführung beim ersten Start (feature/simple-mode) -->
+    <string name="simple_mode_section">Bedienung</string>
+    <string name="simple_mode">Einfacher Modus</string>
+    <string name="simple_mode_sub">Blendet Profi-Werkzeuge aus (Metronom, A-B-Schleife, Tonhöhe, Bildrate, Exportqualität, Marker …)</string>
+    <string name="show_intro">Einführung anzeigen</string>
+    <string name="show_intro_sub">Zeigt die kurze Einführung vom ersten Start noch einmal</string>
+    <string name="onboarding_progress">Seite %1$d von %2$d</string>
+    <string name="onboarding_skip">Überspringen</string>
+    <string name="onboarding_back">Zurück</string>
+    <string name="onboarding_next">Weiter</string>
+    <string name="onboarding_start">Los geht\'s!</string>
+    <string name="onboarding_welcome_title">Willkommen bei VideomatorNG</string>
+    <string name="onboarding_welcome_text">Hier schneidest du deine eigenen Videos – direkt auf dem Handy, ohne Internet und ohne Konto.</string>
+    <string name="onboarding_import_title">Videos und Fotos holen</string>
+    <string name="onboarding_import_text">Lege ein neues Projekt an und tippe oben auf +. Wähle Videos, Fotos oder Musik von deinem Handy aus.</string>
+    <string name="onboarding_cut_title">Schneiden</string>
+    <string name="onboarding_cut_text">Tippe einen Clip an, schiebe die Abspielposition an die richtige Stelle und tippe auf die Schere. Am Rand des Clips ziehst du ihn kürzer. Vertippt? Tippe auf Rückgängig.</string>
+    <string name="onboarding_audio_title">Musik und Sprache</string>
+    <string name="onboarding_audio_text">Füge Musik als Tonspur hinzu oder nimm mit dem Mikrofon-Knopf deine Stimme auf. Tippe einen Clip an, um die Lautstärke zu ändern.</string>
+    <string name="onboarding_export_title">Fertig? Exportieren!</string>
+    <string name="onboarding_export_text">Tippe oben auf Exportieren, um dein Video als MP4-Datei zu speichern. Dann kannst du es zeigen oder abgeben.</string>
+    <string name="cd_video_project">Videoprojekt</string>
+    <string name="cd_audio_project">Audioprojekt</string>
 </resources>

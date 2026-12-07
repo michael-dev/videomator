@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.videomator.BuildConfig
 import org.videomator.domain.repository.AppSettingsRepository
+import org.videomator.presentation.EditorTool
 
 /**
  * Settings Screen for Videomator.
@@ -191,6 +192,8 @@ fun SettingsScreen(
                         onAutosaveChange = { viewModel.setAutosaveEnabled(it) },
                         onSnapDefaultChange = { viewModel.setSnapToGridDefault(it) },
                         onWaveformsChange = { viewModel.setWaveformsEnabled(it) },
+                        onSimpleModeChange = { viewModel.setSimpleModeEnabled(it) },
+                        onShowIntroClick = { viewModel.showOnboardingAgain() },
                         onSampleRateClick = { showSampleRateDialog = true },
                         onBitDepthClick = { showBitDepthDialog = true },
                         onChannelsClick = { showChannelsDialog = true },
@@ -292,6 +295,8 @@ private fun SettingsContent(
     onAutosaveChange: (Boolean) -> Unit,
     onSnapDefaultChange: (Boolean) -> Unit,
     onWaveformsChange: (Boolean) -> Unit,
+    onSimpleModeChange: (Boolean) -> Unit = {},
+    onShowIntroClick: () -> Unit = {},
     onSampleRateClick: () -> Unit,
     onBitDepthClick: () -> Unit,
     onChannelsClick: () -> Unit,
@@ -306,6 +311,22 @@ private fun SettingsContent(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Simple mode / introduction (school-friendly UI)
+        SettingsSection(title = stringResource(R.string.simple_mode_section)) {
+            SwitchSettingItem(
+                title = stringResource(R.string.simple_mode),
+                subtitle = stringResource(R.string.simple_mode_sub),
+                checked = settings.simpleModeEnabled,
+                onCheckedChange = onSimpleModeChange
+            )
+            SettingItem(
+                title = stringResource(R.string.show_intro),
+                value = "",
+                subtitle = stringResource(R.string.show_intro_sub),
+                onClick = onShowIntroClick
+            )
+        }
+
         // Appearance Section
         SettingsSection(title = stringResource(R.string.appearance)) {
             SettingItem(
@@ -327,7 +348,7 @@ private fun SettingsContent(
                 checked = settings.autosaveEnabled,
                 onCheckedChange = onAutosaveChange
             )
-            SwitchSettingItem(
+            if (EditorTool.SNAP_TOGGLE.isVisible(settings.simpleModeEnabled)) SwitchSettingItem(
                 title = stringResource(R.string.snap_to_grid),
                 subtitle = stringResource(R.string.snap_to_grid_sub),
                 checked = settings.snapToGridDefault,
@@ -341,7 +362,8 @@ private fun SettingsContent(
             )
         }
 
-        // Audio Settings Section
+        // Audio Settings Section (pro defaults, hidden in simple mode)
+        if (EditorTool.AUDIO_FORMAT_DEFAULTS.isVisible(settings.simpleModeEnabled))
         SettingsSection(title = stringResource(R.string.audio_settings)) {
             SettingItem(
                 title = stringResource(R.string.sample_rate),

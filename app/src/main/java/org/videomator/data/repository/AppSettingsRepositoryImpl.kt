@@ -35,6 +35,8 @@ class AppSettingsRepositoryImpl(
         private const val KEY_SNAP_TO_GRID_DEFAULT = "snap_to_grid_default"
         private const val KEY_WAVEFORMS_ENABLED = "waveforms_enabled"
         private const val KEY_METRONOME_ENABLED = "metronome_enabled"
+        private const val KEY_SIMPLE_MODE_ENABLED = "simple_mode_enabled"
+        private const val KEY_ONBOARDING_SHOWN = "onboarding_shown"
 
         // Default values
         private const val DEFAULT_SAMPLE_RATE = 44100
@@ -43,6 +45,7 @@ class AppSettingsRepositoryImpl(
         private const val DEFAULT_AUTOSAVE_ENABLED = true
         private const val DEFAULT_SNAP_TO_GRID = true
         private const val DEFAULT_WAVEFORMS_ENABLED = true
+        private const val DEFAULT_SIMPLE_MODE_ENABLED = true
     }
 
     private val prefs: SharedPreferences by lazy {
@@ -68,6 +71,16 @@ class AppSettingsRepositoryImpl(
         prefs.getBoolean(KEY_METRONOME_ENABLED, false)
     )
     override val metronomeEnabledFlow: StateFlow<Boolean> = _metronomeEnabled.asStateFlow()
+
+    private val _simpleModeEnabled = MutableStateFlow(
+        prefs.getBoolean(KEY_SIMPLE_MODE_ENABLED, DEFAULT_SIMPLE_MODE_ENABLED)
+    )
+    override val simpleModeEnabledFlow: StateFlow<Boolean> = _simpleModeEnabled.asStateFlow()
+
+    private val _onboardingShown = MutableStateFlow(
+        prefs.getBoolean(KEY_ONBOARDING_SHOWN, false)
+    )
+    override val onboardingShownFlow: StateFlow<Boolean> = _onboardingShown.asStateFlow()
 
     /**
      * Reads the theme mode, migrating the legacy boolean preference
@@ -129,6 +142,24 @@ class AppSettingsRepositoryImpl(
     }
 
     // ====================================================================
+    // Simple mode / onboarding
+    // ====================================================================
+
+    override fun getSimpleModeEnabled(): Boolean = _simpleModeEnabled.value
+
+    override fun setSimpleModeEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_SIMPLE_MODE_ENABLED, enabled) }
+        _simpleModeEnabled.value = enabled
+    }
+
+    override fun getOnboardingShown(): Boolean = _onboardingShown.value
+
+    override fun setOnboardingShown(shown: Boolean) {
+        prefs.edit { putBoolean(KEY_ONBOARDING_SHOWN, shown) }
+        _onboardingShown.value = shown
+    }
+
+    // ====================================================================
     // Audio defaults
     // ====================================================================
 
@@ -184,7 +215,14 @@ class AppSettingsRepositoryImpl(
      * Resets all settings to default values and re-emits the reactive flows.
      */
     override fun resetToDefaults() {
-        prefs.edit { clear() }
+        // Keep the "introduction seen" flag: a settings reset should not
+        // pop up the first-start introduction again.
+        val onboardingShown = _onboardingShown.value
+        prefs.edit {
+            clear()
+            putBoolean(KEY_ONBOARDING_SHOWN, onboardingShown)
+        }
+        _simpleModeEnabled.value = DEFAULT_SIMPLE_MODE_ENABLED
         _themeMode.value = AppSettingsRepository.THEME_SYSTEM
         _autosaveEnabled.value = DEFAULT_AUTOSAVE_ENABLED
         _waveformsEnabled.value = DEFAULT_WAVEFORMS_ENABLED
