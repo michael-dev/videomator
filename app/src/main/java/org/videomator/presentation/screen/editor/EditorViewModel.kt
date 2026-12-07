@@ -24,10 +24,12 @@ import org.videomator.domain.model.state.ProcessingState
 import org.videomator.domain.model.state.ProjectHistory
 import org.videomator.domain.model.state.TimelineMarker
 import org.videomator.domain.model.state.TimelineState
+import org.videomator.domain.model.video.AspectRatio
 import org.videomator.domain.model.video.VideoClip
 import org.videomator.domain.model.video.VideoPreset
 import org.videomator.domain.model.video.VideoResolution
 import org.videomator.domain.model.video.VideoTrack
+import org.videomator.domain.model.video.outputResolution
 import org.videomator.domain.repository.ProjectRepository
 import org.videomator.domain.usecase.project.ImportAudioUseCase
 import org.videomator.domain.usecase.video.ImportVideoUseCase
@@ -485,11 +487,13 @@ class EditorViewModel(
         frameRate: Int,
         tempo: Float,
         qualityScale: Float,
+        aspectRatio: AspectRatio? = currentProject?.aspectRatio,
     ) {
         val project = currentProject ?: return
         val updated = project.copy(
             name = name.trim().ifEmpty { project.name },
             resolution = resolution,
+            aspectRatio = aspectRatio?.takeIf { it != AspectRatio.AUTO },
             frameRate = frameRate.coerceIn(1, 60),
             tempo = tempo.coerceIn(30f, 300f),
             exportQualityScale = qualityScale.coerceIn(0.1f, 4f),
@@ -1665,6 +1669,8 @@ class EditorViewModel(
         }
         val playing = mixer.isPlaying
         val baseClips = project.baseVideoTrack?.clips.orEmpty()
+        // Export frame shape (picture format), so the preview shows the bars
+        val frameAspect = project.outputResolution().let { it.width.toFloat() / it.height }
         // A clip owns [timelineStartMs, timelineEndMs); the end is exclusive so
         // that a playhead resting exactly on a cut point shows the next clip.
         // Exception: when the playhead rests exactly on a clip's end (e.g. right
@@ -1695,6 +1701,7 @@ class EditorViewModel(
                 nextClipPath = nextClip?.uri,
                 msToClipEnd = (clip.timelineEndMs - posMs).coerceAtLeast(0L),
                 overlays = overlayPreviewsAt(project, posMs),
+                frameAspect = frameAspect,
             )
         } else {
             VideoPreviewState(
@@ -1703,6 +1710,7 @@ class EditorViewModel(
                 isPlaying = playing,
                 clipId = null,
                 overlays = overlayPreviewsAt(project, posMs),
+                frameAspect = frameAspect,
             )
         }
     }
@@ -2758,6 +2766,8 @@ data class VideoPreviewState(
     val msToClipEnd: Long = Long.MAX_VALUE,
     /** PiP overlay clips active at the playhead (track order = z-order). */
     val overlays: List<OverlayPreviewState> = emptyList(),
+    /** Export frame aspect (width / height), 0 = unknown (use the clip's). */
+    val frameAspect: Float = 0f,
 ) {
     companion object {
         val EMPTY = VideoPreviewState(null, 0L, false, null)

@@ -173,11 +173,21 @@ fun VideoPreview(
     } else {
         configuration.screenHeightDp * 0.45f
     }
+    // The container has the EXPORT frame shape (picture format); the base
+    // clip is fitted inside it with black bars, exactly like the export.
+    val frameRatio = if (previewState.frameAspect > 0f) previewState.frameAspect else displayRatio
     var containerW = maxWDp.toFloat()
-    var containerH = containerW / displayRatio
+    var containerH = containerW / frameRatio
     if (containerH > maxHDp) {
         containerH = maxHDp
-        containerW = containerH * displayRatio
+        containerW = containerH * frameRatio
+    }
+    // Base clip box: the clip's display aspect fitted into the frame
+    var contentW = containerW
+    var contentH = contentW / displayRatio
+    if (contentH > containerH) {
+        contentH = containerH
+        contentW = contentH * displayRatio
     }
 
     // The TextureView is laid out with the aspect BEFORE the user rotation
@@ -185,8 +195,8 @@ fun VideoPreview(
     // so the stretched frame fills it exactly; the graphicsLayer then rotates
     // it by the user rotation. For 90/270 the child is the container swapped
     // and the rotation maps it exactly onto the container.
-    val childW = if (userSwaps) containerH else containerW
-    val childH = if (userSwaps) containerW else containerH
+    val childW = if (userSwaps) contentH else contentW
+    val childH = if (userSwaps) contentW else contentH
 
     Box(
         modifier = modifier
@@ -214,7 +224,8 @@ fun VideoPreview(
             // export: rotation -> flips), rotation on the view itself.
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .size(contentW.dp, contentH.dp)
+                    .clip(RectangleShape)
                     .graphicsLayer {
                         if (previewState.flipHorizontal) scaleX = -1f
                         if (previewState.flipVertical) scaleY = -1f
@@ -234,13 +245,18 @@ fun VideoPreview(
             // the export: width = overlayScale * container width, aspect from
             // the source display size, centered at (posX, posY).
             previewState.overlays.forEach { ov ->
-                val owDp = containerW * ov.overlayScale
+                var owDp = containerW * ov.overlayScale
                 val aspect = if (ov.displayWidth > 0 && ov.displayHeight > 0) {
                     ov.displayWidth.toFloat() / ov.displayHeight
                 } else {
                     1f
                 }
-                val ohDp = owDp / aspect
+                var ohDp = owDp / aspect
+                // Taller than the frame: shrink both edges (same as export)
+                if (ohDp > containerH) {
+                    ohDp = containerH
+                    owDp = ohDp * aspect
+                }
                 // Content before the user rotation (player/decoder already
                 // applied the source rotation): swapped box for 90/270.
                 val ovRot = ((ov.userRotation % 360) + 360) % 360

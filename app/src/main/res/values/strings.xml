@@ -330,4 +330,12 @@
     <string name="onboarding_export_text">Tap the export button at the top to save your video as an MP4 file. Then you can show it or hand it in.</string>
     <string name="cd_video_project">Video project</string>
     <string name="cd_audio_project">Audio project</string>
+    <!-- Feature: picture format / aspect ratio -->
+    <string name="aspect_ratio_title">Picture format</string>
+    <string name="aspect_auto">Automatic (like the first clip)</string>
+    <string name="aspect_landscape">Landscape 16:9 (TV, projector, YouTube)</string>
+    <string name="aspect_portrait">Portrait 9:16 (phone, stories)</string>
+    <string name="aspect_square">Square 1:1</string>
+    <string name="aspect_output_size">Video size: %1$d × %2$d pixels</string>
+    <string name="aspect_bars_hint">Clips with a different shape get black bars.</string>
 </resources>

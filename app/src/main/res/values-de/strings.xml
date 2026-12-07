@@ -330,4 +330,12 @@
     <string name="onboarding_export_text">Tippe oben auf Exportieren, um dein Video als MP4-Datei zu speichern. Dann kannst du es zeigen oder abgeben.</string>
     <string name="cd_video_project">Videoprojekt</string>
     <string name="cd_audio_project">Audioprojekt</string>
+    <!-- Feature: Bildformat / Seitenverhältnis -->
+    <string name="aspect_ratio_title">Bildformat</string>
+    <string name="aspect_auto">Automatisch (wie der erste Clip)</string>
+    <string name="aspect_landscape">Querformat 16:9 (Fernseher, Beamer, YouTube)</string>
+    <string name="aspect_portrait">Hochformat 9:16 (Handy)</string>
+    <string name="aspect_square">Quadrat 1:1</string>
+    <string name="aspect_output_size">Videogröße: %1$d × %2$d Pixel</string>
+    <string name="aspect_bars_hint">Clips in einem anderen Format bekommen schwarze Ränder.</string>
 </resources>
