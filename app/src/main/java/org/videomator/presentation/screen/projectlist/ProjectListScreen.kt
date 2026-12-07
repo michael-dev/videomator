@@ -140,7 +140,7 @@ fun ProjectListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Videomator", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("VideomatorNG", style = MaterialTheme.typography.titleLarge) },
                 actions = {
                     if (selectedIds.isNotEmpty()) {
                         IconButton(onClick = { selectedIds = emptySet() }) {

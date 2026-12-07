@@ -17,7 +17,7 @@ android {
         // (see .github/workflows/release.yml). Unset for normal builds.
         (findProperty("vmVersionName") as String?)?.let { versionName = it }
         (findProperty("vmVersionCode") as String?)?.toIntOrNull()?.let { versionCode = it }
-        manifestPlaceholders["appLabel"] = "Videomator"
+        manifestPlaceholders["appLabel"] = "VideomatorNG"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -36,7 +36,7 @@ android {
             // e.g. -PvmApplicationIdSuffix=.mbr -> org.videomator.mbr
             (findProperty("vmApplicationIdSuffix") as String?)?.takeIf { it.isNotBlank() }?.let {
                 applicationIdSuffix = it
-                manifestPlaceholders["appLabel"] = "Videomator ${it.removePrefix(".")}"
+                manifestPlaceholders["appLabel"] = "VideomatorNG"
             }
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
