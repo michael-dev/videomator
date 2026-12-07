@@ -268,8 +268,10 @@ fun VideoPreview(
                   ) {
                     if (ov.isImage) {
                         // Still image: decoded once (cached) and composited
-                        val bmp by produceState<Bitmap?>(null, ov.uri, owDp) {
-                            value = viewModel.loadOverlayImage(ov.uri, (owDp * density).toInt())
+                        // Decode at the width of the unrotated content box
+                        // (= overlay height for 90/270) to stay sharp.
+                        val bmp by produceState<Bitmap?>(null, ov.uri, innerW) {
+                            value = viewModel.loadOverlayImage(ov.uri, (innerW * density).toInt())
                         }
                         if (bmp != null) {
                             Image(
