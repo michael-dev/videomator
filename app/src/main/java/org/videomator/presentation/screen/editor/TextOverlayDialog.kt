@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +45,7 @@ import org.videomator.domain.model.video.TextOverlay
  * @param onConfirm Called with the new parameters and the chosen position
  *   preset (null when the user did not pick one while editing)
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TextOverlayDialog(
     initial: TextOverlay?,
