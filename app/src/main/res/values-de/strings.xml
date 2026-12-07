@@ -300,4 +300,32 @@
         <item quantity="one">%1$d Spur</item>
         <item quantity="other">%1$d Spuren</item>
     </plurals>
+
+    <!-- Text / title overlays -->
+    <string name="text_add">Text hinzufügen</string>
+    <string name="text_edit">Text bearbeiten</string>
+    <string name="text_label">Text</string>
+    <string name="text_placeholder">z. B. Mein Referat</string>
+    <string name="text_size">Größe</string>
+    <string name="text_size_small">Klein</string>
+    <string name="text_size_medium">Mittel</string>
+    <string name="text_size_large">Groß</string>
+    <string name="text_size_xlarge">Riesig</string>
+    <string name="text_color">Farbe</string>
+    <string name="text_color_white">Weiß</string>
+    <string name="text_color_black">Schwarz</string>
+    <string name="text_color_yellow">Gelb</string>
+    <string name="text_color_red">Rot</string>
+    <string name="text_color_blue">Blau</string>
+    <string name="text_color_green">Grün</string>
+    <string name="text_background">Dunkler Balken hinter dem Text</string>
+    <string name="text_position">Position</string>
+    <string name="text_pos_top">Oben</string>
+    <string name="text_pos_center">Mitte</string>
+    <string name="text_pos_bottom">Unten</string>
+    <string name="text_hint">Der Text erscheint 5 Sekunden lang an der Abspielposition. Auf der Zeitleiste kannst du ihn länger oder kürzer ziehen.</string>
+    <string name="text_ok">OK</string>
+    <string name="text_cancel">Abbrechen</string>
+    <string name="text_need_base_video">Zuerst ein Video importieren: Text wird über einem Video angezeigt</string>
+    <string name="text_failed">Text konnte nicht erstellt werden: %1$s</string>
 </resources>

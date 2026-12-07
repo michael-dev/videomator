@@ -186,10 +186,16 @@ data class VideoClip(
     val sourceRotation: Int = 0,
     val hasAudio: Boolean = false,
     val isImage: Boolean = false,
+    /** Text parameters when this image clip is a rendered text overlay (null otherwise). */
+    val textOverlay: TextOverlay? = null,
     var thumbnailPath: String? = null,
     var isSelected: Boolean = false,
     var color: Long? = null,
 ) : Serializable {
+
+    /** True when this clip is a text/title overlay (rendered to an image). */
+    val isText: Boolean
+        get() = textOverlay != null
 
     /** Visible source duration in milliseconds (within trims). */
     val effectiveDurationMs: Long

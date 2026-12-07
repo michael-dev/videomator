@@ -3,6 +3,7 @@ package org.videomator.presentation.screen.editor
 import androidx.compose.ui.res.stringResource
 import org.videomator.presentation.quantityString
 import org.videomator.R
+import org.videomator.domain.model.video.TextOverlay
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -181,6 +182,9 @@ fun EditorScreen(
     var showProjectSettings by remember { mutableStateOf(false) }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
+    // Text overlays: new text dialog / id of the text clip being edited
+    var showAddText by remember { mutableStateOf(false) }
+    var editTextClipId by remember { mutableStateOf<String?>(null) }
     var showRecordDialog by remember { mutableStateOf(false) }
     var trackSettingsId by remember { mutableStateOf<Int?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -564,6 +568,36 @@ fun EditorScreen(
         }
     }
 
+    // Text overlays: add dialog (top menu) and edit dialog (clip settings)
+    if (showAddText) {
+        TextOverlayDialog(
+            initial = null,
+            initialPosition = null,
+            onDismiss = { showAddText = false },
+            onConfirm = { overlay, pos ->
+                showAddText = false
+                viewModel.addTextOverlay(overlay, pos ?: TextOverlay.Position.BOTTOM)
+            },
+        )
+    }
+    editTextClipId?.let { clipId ->
+        val textClip = (uiState as? EditorUiState.Loaded)?.project?.findVideoClip(clipId)?.second
+        val params = textClip?.textOverlay
+        if (textClip == null || params == null) {
+            editTextClipId = null
+        } else {
+            TextOverlayDialog(
+                initial = params,
+                initialPosition = TextOverlay.Position.fromPosY(textClip.posY),
+                onDismiss = { editTextClipId = null },
+                onConfirm = { overlay, pos ->
+                    editTextClipId = null
+                    viewModel.updateTextOverlay(clipId, overlay, pos)
+                },
+            )
+        }
+    }
+
     // Track settings sheet (opened by long-pressing a track header)
     trackSettingsId?.let { tid ->
         TrackSettingsSheet(
@@ -578,6 +612,10 @@ fun EditorScreen(
         VideoClipSettingsSheet(
             viewModel = viewModel,
             onDismiss = { showClipSettings = false },
+            onEditText = { clipId ->
+                showClipSettings = false
+                editTextClipId = clipId
+            },
             onDelete = {
                 showClipSettings = false
                 showDeleteConfirm = true
@@ -682,6 +720,13 @@ fun EditorScreen(
                                 expanded = showTopMenu,
                                 onDismissRequest = { showTopMenu = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.text_add)) },
+                                    onClick = {
+                                        showTopMenu = false
+                                        showAddText = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.save_as)) },
                                     onClick = {
