@@ -1,5 +1,6 @@
 package org.videomator.data.engine.playback
 
+import org.videomator.domain.model.video.VideoTransitions
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -325,6 +326,9 @@ class AudioMixerEngine(
     internal fun mixChunk(project: Project, fromFrame: Long, frames: Int, out: ShortArray) {
         java.util.Arrays.fill(out, 0.toShort())
         val anySolo = project.tracks.any { it.isSolo }
+        // Clip transitions on the base video track: soundtracks around a cut
+        // are extended/faded (see VideoTransitions.applyAudioEdges)
+        val transitionPlan = VideoTransitions.audioPlan(project)
 
         for (track in project.tracks) {
             val trackGain = when {
@@ -334,7 +338,8 @@ class AudioMixerEngine(
             }
             if (trackGain <= 0f) continue
             for (clip in track.clips) {
-                mixClipInto(clip, trackGain, track.pan, fromFrame, frames, out)
+                val mixed = VideoTransitions.adjustAudio(clip, clip.linkedVideoClipId, transitionPlan)
+                mixClipInto(mixed, trackGain, track.pan, fromFrame, frames, out)
             }
         }
 
@@ -346,7 +351,8 @@ class AudioMixerEngine(
             if (videoTrack.isMuted) continue
             for (clip in videoTrack.clips) {
                 if (clip.id in shadowedVideoIds) continue
-                mixClipInto(clip.asAudioClip(), 1f, 0f, fromFrame, frames, out)
+                val mixed = VideoTransitions.adjustAudio(clip.asAudioClip(), clip.id, transitionPlan)
+                mixClipInto(mixed, 1f, 0f, fromFrame, frames, out)
             }
         }
     }

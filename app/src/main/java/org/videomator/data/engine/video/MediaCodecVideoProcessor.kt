@@ -16,7 +16,10 @@ import org.videomator.domain.model.audio.Project
 import org.videomator.domain.model.result.MediaError
 import org.videomator.domain.model.result.Result
 import org.videomator.domain.model.video.OutputSize
+import org.videomator.domain.model.video.ResolvedTransition
+import org.videomator.domain.model.video.TransitionType
 import org.videomator.domain.model.video.VideoClip
+import org.videomator.domain.model.video.VideoTransitions
 import org.videomator.domain.model.video.outputResolution
 import org.videomator.domain.model.video.VideoTrack
 import org.videomator.domain.repository.VideoProcessingRepository
@@ -290,7 +293,13 @@ class MediaCodecVideoProcessor(
         val baseClip = baseTrack?.clips?.firstOrNull {
             tMs >= it.timelineStartMs && tMs < it.timelineEndMs
         }
-        if (baseClip != null && !baseTrack.isMuted) {
+        // Clip transition window on the base track (crossfade / dip to black)
+        val transition = VideoTransitions.activeAt(baseTrack, tMs)
+        if (transition == null) closeTransitionReaders(readers)
+        if (transition != null) {
+            val transformed = composeTransitionFrame(transition, readers, imageFrames, tMs, outW, outH)
+            if (transformed != null) frame = transformed
+        } else if (baseClip != null && !baseTrack.isMuted) {
             val transformed = readTransformedFrame(baseClip, readers, imageFrames, tMs, outW, outH)
             if (transformed != null) frame = transformed
         }
@@ -324,13 +333,20 @@ class MediaCodecVideoProcessor(
         readers: MutableMap<String, VideoFrameReader>,
         imageFrames: MutableMap<String, YuvFrame?>,
         tMs: Long,
+        readerKey: String = clip.uri,
+        allowHandles: Boolean = false,
     ): YuvFrame? {
         if (clip.isImage) {
             return imageFrames.getOrPut(clip.uri) { ImageFrameDecoder.decodeToYuv(clip.uri) }
         }
-        val reader = readers.getOrPut(clip.uri) { VideoFrameReader(clip.uri) }
-        val sourceTimeMs = clip.startTrimMs + ((tMs - clip.offsetMs) * clip.speed).toLong()
-            .coerceIn(0L, clip.durationMs.coerceAtLeast(0L))
+        val reader = readers.getOrPut(readerKey) { VideoFrameReader(clip.uri) }
+        val sourceTimeMs = if (allowHandles) {
+            // Transition: may read beyond the clip edges into the trimmed source
+            VideoTransitions.sourceTimeMs(clip, tMs)
+        } else {
+            clip.startTrimMs + ((tMs - clip.offsetMs) * clip.speed).toLong()
+                .coerceIn(0L, clip.durationMs.coerceAtLeast(0L))
+        }
         return reader.frameAt(sourceTimeMs * 1000L)
     }
 
@@ -342,16 +358,22 @@ class MediaCodecVideoProcessor(
         tMs: Long,
         outW: Int,
         outH: Int,
+        readerKey: String = clip.uri,
+        allowHandles: Boolean = false,
+        extraGain: Float = 1f,
     ): YuvFrame? {
         if (clip.isImage) {
-            // Photo (slideshow): fitted with black bars, optional slow zoom
-            return slideshowFrames.baseImageFrame(clip, tMs, outW, outH) {
+            // Photo (slideshow): fitted with black bars, optional slow zoom;
+            // transitions (dip to black) dim it further via extraGain
+            val frame = slideshowFrames.baseImageFrame(clip, tMs, outW, outH) {
                 rawFrameAt(clip, readers, imageFrames, tMs)
-            }
+            } ?: return null
+            val g = extraGain.coerceIn(0f, 1f)
+            return if (g < 1f) YuvTransform.applyGain(frame, g) else frame
         }
-        val raw = rawFrameAt(clip, readers, imageFrames, tMs) ?: return null
+        val raw = rawFrameAt(clip, readers, imageFrames, tMs, readerKey, allowHandles) ?: return null
         val totalRotation = clip.totalRotation
-        val fadeGain = clip.fadeGainAt(tMs - clip.offsetMs, clip.timelineDurationMs)
+        val fadeGain = VideoTransitions.clipFadeGainAt(clip, tMs) * extraGain.coerceIn(0f, 1f)
         val transformed = YuvTransform.applyClipTransform(
             raw, totalRotation,
             clip.flipHorizontal, clip.flipVertical,
@@ -361,6 +383,65 @@ class MediaCodecVideoProcessor(
         )
         // Fit (not stretch) into the export frame: black bars for other shapes
         return YuvLetterbox.fit(transformed, outW, outH)
+    }
+
+    /**
+     * Composites the base frame inside a transition window.
+     *
+     * Dip to black: the clip under the playhead, darkened towards the cut.
+     * Crossfade: both clips (each with its own transforms, read beyond its
+     * edges into the source handles) blended by the transition progress.
+     * The clip on the "wrong" side of the cut uses its own decoder (separate
+     * reader key), so the two streams never force each other to seek.
+     */
+    private fun composeTransitionFrame(
+        tr: ResolvedTransition,
+        readers: MutableMap<String, VideoFrameReader>,
+        imageFrames: MutableMap<String, YuvFrame?>,
+        tMs: Long,
+        outW: Int,
+        outH: Int,
+    ): YuvFrame? {
+        val beforeCut = tMs < tr.cutMs
+        return when (tr.type) {
+            TransitionType.DIP_TO_BLACK -> {
+                val clip = if (beforeCut) tr.from else tr.to
+                readTransformedFrame(
+                    clip, readers, imageFrames, tMs, outW, outH,
+                    extraGain = tr.dipGainAt(tMs),
+                )
+            }
+            TransitionType.CROSSFADE -> {
+                val fromKey = if (beforeCut) tr.from.uri else tr.from.uri + TransitionFrames.KEY_OUT
+                val toKey = if (beforeCut) tr.to.uri + TransitionFrames.KEY_IN else tr.to.uri
+                val a = readTransformedFrame(
+                    tr.from, readers, imageFrames, tMs, outW, outH,
+                    readerKey = fromKey, allowHandles = true,
+                )
+                val b = readTransformedFrame(
+                    tr.to, readers, imageFrames, tMs, outW, outH,
+                    readerKey = toKey, allowHandles = true,
+                )
+                when {
+                    a == null -> b
+                    b == null -> a
+                    else -> TransitionFrames.crossfade(a, b, tr.progressAt(tMs))
+                }
+            }
+        }
+    }
+
+    /** Releases the extra decoders opened for a transition window. */
+    private fun closeTransitionReaders(readers: MutableMap<String, VideoFrameReader>) {
+        if (readers.isEmpty()) return
+        val keys = readers.keys.filter { TransitionFrames.isTransitionKey(it) }
+        for (key in keys) {
+            try {
+                readers.remove(key)?.close()
+            } catch (e: Exception) {
+                Log.w(TAG, "Closing transition reader failed", e)
+            }
+        }
     }
 
     /** Reads an overlay clip frame and applies its source-space transforms. */

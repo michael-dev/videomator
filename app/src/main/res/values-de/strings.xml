@@ -341,4 +341,13 @@
     <!-- Foto-Diashow (Fotos auf der Haupt-Videospur) -->
     <string name="slideshow_zoom_off">Zoom-Effekt: aus</string>
     <string name="slideshow_zoom_on">Zoom-Effekt: an</string>
+    <!-- Feature: Übergänge zwischen Clips -->
+    <string name="transition_to_next">Übergang zum nächsten Clip</string>
+    <string name="transition_none">Harter Schnitt (kein Übergang)</string>
+    <string name="transition_crossfade">Überblenden</string>
+    <string name="transition_dip_black">Über Schwarz</string>
+    <string name="transition_duration">Dauer</string>
+    <string name="transition_seconds">%1$s s</string>
+    <string name="transition_hint">Beim Überblenden werden die weggeschnittenen Teile der Videos benutzt. Gibt es keine, bleibt das erste oder letzte Bild kurz stehen.</string>
+    <string name="transition_marker">Übergang</string>
 </resources>

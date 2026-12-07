@@ -154,6 +154,8 @@ data class VideoTrack(
  * @property thumbnailPath Path to the cached thumbnail (filled by the thumbnail cache)
  * @property isSelected Whether the clip is currently selected
  * @property color Clip color (defaults to track color)
+ * @property transitionOut Transition to the next clip on the same (base)
+ *   track, or null for a hard cut (see [VideoTransition] for the timing)
  */
 data class VideoClip(
     val id: String = UUID.randomUUID().toString(),
@@ -191,6 +193,7 @@ data class VideoClip(
     var thumbnailPath: String? = null,
     var isSelected: Boolean = false,
     var color: Long? = null,
+    var transitionOut: VideoTransition? = null,
 ) : Serializable {
 
     /** Visible source duration in milliseconds (within trims). */
@@ -386,6 +389,8 @@ data class VideoClip(
                 ) return null
                 // Inner fades would apply at the merge boundary: not lossless
                 if (a.fadeOutMs != 0L || b.fadeInMs != 0L) return null
+                // Same for an inner transition
+                if (a.transitionOut != null) return null
             }
             val last = sorted.last()
             val lastSrcEnd = if (last.endTrimMs > last.startTrimMs) last.endTrimMs else last.durationMs
@@ -393,6 +398,7 @@ data class VideoClip(
                 id = UUID.randomUUID().toString(),
                 endTrimMs = lastSrcEnd,
                 fadeOutMs = last.fadeOutMs,
+                transitionOut = last.transitionOut,
             )
         }
     }
