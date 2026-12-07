@@ -17,6 +17,7 @@ android {
         // (see .github/workflows/release.yml). Unset for normal builds.
         (findProperty("vmVersionName") as String?)?.let { versionName = it }
         (findProperty("vmVersionCode") as String?)?.toIntOrNull()?.let { versionCode = it }
+        manifestPlaceholders["appLabel"] = "Videomator"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -31,6 +32,12 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
+            // Fork releases (CI): own package next to the F-Droid build,
+            // e.g. -PvmApplicationIdSuffix=.mbr -> org.videomator.mbr
+            (findProperty("vmApplicationIdSuffix") as String?)?.takeIf { it.isNotBlank() }?.let {
+                applicationIdSuffix = it
+                manifestPlaceholders["appLabel"] = "Videomator ${it.removePrefix(".")}"
+            }
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

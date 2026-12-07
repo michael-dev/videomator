@@ -45,6 +45,7 @@ jobs:
         run: >-
           ./gradlew --no-daemon
           -PvmVersionName="$VM_VERSION_NAME" -PvmVersionCode="$VM_VERSION_CODE"
+          -PvmApplicationIdSuffix=.mbr
           testReleaseUnitTest assembleRelease
 
       - name: Sign APK
