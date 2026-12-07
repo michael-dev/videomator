@@ -1,6 +1,8 @@
 package org.videomator.presentation.screen.projectlist
 
 import androidx.compose.ui.res.stringResource
+import org.videomator.presentation.localizedMessage
+import org.videomator.presentation.quantityString
 import org.videomator.R
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -313,7 +315,7 @@ fun ProjectListScreen(
                                                 if (result.isError) {
                                                     Toast.makeText(
                                                         context,
-                                                        result.errorOrNull()?.userMessage()
+                                                        result.errorOrNull()?.localizedMessage(context)
                                                             ?: context.getString(R.string.failed_duplicate_project),
                                                         Toast.LENGTH_LONG,
                                                     ).show()
@@ -352,7 +354,7 @@ fun ProjectListScreen(
                             if (result.isError) {
                                 Toast.makeText(
                                     context,
-                                    result.errorOrNull()?.userMessage()
+                                    result.errorOrNull()?.localizedMessage(context)
                                         ?: context.getString(R.string.failed_delete_project),
                                     Toast.LENGTH_LONG,
                                 ).show()
@@ -388,7 +390,7 @@ fun ProjectListScreen(
             },
             text = {
                 Text(
-                    stringResource(R.string.confirm_delete_n_projects, targets.size)
+                    quantityString(R.plurals.confirm_delete_n_projects, targets.size)
                 )
             },
             confirmButton = {
@@ -402,7 +404,7 @@ fun ProjectListScreen(
                             if (result.isError) {
                                 Toast.makeText(
                                     context,
-                                    result.errorOrNull()?.userMessage()
+                                    result.errorOrNull()?.localizedMessage(context)
                                         ?: context.getString(R.string.failed_delete_projects),
                                     Toast.LENGTH_LONG,
                                 ).show()
@@ -456,7 +458,7 @@ fun ProjectListScreen(
                                 if (result.isError) {
                                     Toast.makeText(
                                         context,
-                                        result.errorOrNull()?.userMessage()
+                                        result.errorOrNull()?.localizedMessage(context)
                                             ?: context.getString(R.string.failed_rename_project),
                                         Toast.LENGTH_LONG,
                                     ).show()
@@ -527,7 +529,7 @@ fun ProjectListScreen(
                                 showNewProjectDialog = false
                                 onProjectCreated(result.getOrThrow().id)
                             } else {
-                                createError = result.errorOrNull()?.userMessage()
+                                createError = result.errorOrNull()?.localizedMessage(context)
                                     ?: context.getString(R.string.failed_create_project)
                             }
                         }
@@ -786,7 +788,7 @@ private fun ProjectCard(
                         Text(
                             // Content first (clips), then structure (layers);
                             // clipCount excludes linked A/V shadows
-                            text = stringResource(R.string.clips_layers, clipCount, trackCount),
+                            text = stringResource(R.string.clips_layers, quantityString(R.plurals.n_clips, clipCount), quantityString(R.plurals.n_layers, trackCount)),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )

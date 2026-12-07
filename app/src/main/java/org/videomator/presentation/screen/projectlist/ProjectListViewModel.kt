@@ -1,6 +1,7 @@
 package org.videomator.presentation.screen.projectlist
 
 import org.videomator.R
+import org.videomator.presentation.localizedMessage
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -61,7 +62,7 @@ class ProjectListViewModel(
                 _uiState.value = ProjectListUiState.Loaded(projects)
             } else {
                 _uiState.value = ProjectListUiState.Error(
-                    result.errorOrNull()?.userMessage() ?: "Failed to load projects"
+                    result.errorOrNull()?.localizedMessage(AppModule.appContext) ?: AppModule.appContext.getString(R.string.failed_load_projects)
                 )
             }
         }
@@ -186,7 +187,7 @@ class ProjectListViewModel(
                     loadResult.errorOrNull()
                         ?: MediaError.Unknown(Exception("Project not found"))
                 )
-            val copy = project.copyWithName(AppModule.appContext.getString(R.string.duplicate_name, projectInfo.name))
+            val copy = project.copyWithName(AppModule.appContext.getString(R.string.name_copy, projectInfo.name))
             val saveResult = projectRepository.saveProject(copy)
             if (saveResult.isSuccess) {
                 loadProjects()

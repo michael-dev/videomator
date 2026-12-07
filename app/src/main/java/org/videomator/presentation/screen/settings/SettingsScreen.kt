@@ -420,7 +420,7 @@ private fun SettingsContent(
         // Links Section (website, source repo, donations, contact)
         SettingsSection(title = "Links") {
             LinkItem(
-                title = "Website",
+                title = stringResource(R.string.website),
                 value = "naxod.com/videomator/",
                 onClick = { onOpenLink("https://naxod.com/videomator/") }
             )

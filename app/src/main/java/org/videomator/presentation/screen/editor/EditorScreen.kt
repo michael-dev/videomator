@@ -1,6 +1,7 @@
 package org.videomator.presentation.screen.editor
 
 import androidx.compose.ui.res.stringResource
+import org.videomator.presentation.quantityString
 import org.videomator.R
 import android.Manifest
 import android.content.Intent
@@ -405,7 +406,7 @@ fun EditorScreen(
             title = { Text(stringResource(R.string.delete_clips_title)) },
             text = {
                 Column {
-                    Text(stringResource(R.string.delete_clips_message, videoCount + audioCount))
+                    Text(quantityString(R.plurals.delete_clips_message, videoCount + audioCount))
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = ripple, onCheckedChange = { ripple = it })
@@ -1309,10 +1310,11 @@ internal fun laneDisplayName(
     hasClips: Boolean,
     typeIndex: Int,
     isVideo: Boolean,
+    layerWord: String = "Layer",
 ): String = when {
     !name.matches(DEFAULT_LANE_NAME_REGEX) -> name
     hasClips -> if (isVideo) "Video ${typeIndex + 1}" else "Audio ${typeIndex + 1}"
-    else -> "Layer ${pos + 1}"
+    else -> "$layerWord ${pos + 1}"
 }
 
 internal data class ClipDragState(
@@ -1494,6 +1496,7 @@ private fun TimelineArea(
                         track = track,
                         displayName = laneDisplayName(
                             track.name, pos, track.clips.isNotEmpty(), pos, isVideo = false,
+                            layerWord = stringResource(R.string.layer),
                         ),
                         selected = track.id == selectedTrackId,
                         height = trackHeight,
@@ -2012,7 +2015,7 @@ internal fun TrackHeader(
                     onClick = onToggleSolo
                 )
                 Text(
-                    stringResource(R.string.n_clips, track.clips.size),
+                    quantityString(R.plurals.n_clips, track.clips.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFF9E9E9E),
                     maxLines = 1
@@ -2518,7 +2521,12 @@ private fun ProjectSettingsDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    stringResource(R.string.project_summary, project.tracks.size + project.videoTracks.size, project.totalClips, formatTimeMs(project.totalDurationMs)),
+                    stringResource(
+                        R.string.project_summary,
+                        quantityString(R.plurals.n_tracks, project.tracks.size + project.videoTracks.size),
+                        quantityString(R.plurals.n_clips, project.totalClips),
+                        formatTimeMs(project.totalDurationMs),
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
