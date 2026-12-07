@@ -300,4 +300,12 @@
         <item quantity="one">%1$d Spur</item>
         <item quantity="other">%1$d Spuren</item>
     </plurals>
+    <!-- Feature: Bildformat / Seitenverhältnis -->
+    <string name="aspect_ratio_title">Bildformat</string>
+    <string name="aspect_auto">Automatisch (wie der erste Clip)</string>
+    <string name="aspect_landscape">Querformat 16:9 (Fernseher, Beamer, YouTube)</string>
+    <string name="aspect_portrait">Hochformat 9:16 (Handy)</string>
+    <string name="aspect_square">Quadrat 1:1</string>
+    <string name="aspect_output_size">Videogröße: %1$d × %2$d Pixel</string>
+    <string name="aspect_bars_hint">Clips in einem anderen Format bekommen schwarze Ränder.</string>
 </resources>

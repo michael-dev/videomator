@@ -15,7 +15,9 @@ import org.videomator.data.engine.playback.WavEncoder
 import org.videomator.domain.model.audio.Project
 import org.videomator.domain.model.result.MediaError
 import org.videomator.domain.model.result.Result
+import org.videomator.domain.model.video.OutputSize
 import org.videomator.domain.model.video.VideoClip
+import org.videomator.domain.model.video.outputResolution
 import org.videomator.domain.model.video.VideoTrack
 import org.videomator.domain.repository.VideoProcessingRepository
 import org.videomator.domain.repository.VideoRenderSpec
@@ -151,22 +153,19 @@ class MediaCodecVideoProcessor(
     }
 
     /**
-     * Picks the output size: the project resolution when set, otherwise the
-     * first base clip's display size capped at 1080p (mobile-friendly default).
+     * Picks the output size from the project's picture format and resolution
+     * tier (see [outputResolution]); AUTO follows the first base clip. Falls
+     * back to smaller sizes of the same shape when no AVC encoder on this
+     * device supports the requested size (e.g. 1080×1920 on older chips).
      */
     private fun deriveOutputSize(project: Project): Pair<Int, Int> {
-        project.resolution?.let {
-            return YuvFrame.even(it.width).coerceAtLeast(2) to
-                YuvFrame.even(it.height).coerceAtLeast(2)
+        val candidates = OutputSize.fallbacks(project.outputResolution())
+        val chosen = candidates.firstOrNull { EncoderSupport.isSizeSupported(MIME_VIDEO, it.width, it.height) }
+            ?: candidates.first()
+        if (chosen != candidates.first()) {
+            Log.w(TAG, "Encoder does not support ${candidates.first()}, using $chosen")
         }
-        val first = project.baseVideoTrack?.clips?.firstOrNull()
-        val w = first?.displayWidth?.takeIf { it > 0 } ?: VideoRenderSpec.DEFAULT_WIDTH
-        val h = first?.displayHeight?.takeIf { it > 0 } ?: VideoRenderSpec.DEFAULT_HEIGHT
-        // Cap at 1080p keeping the aspect ratio
-        val maxDim = 1920
-        val scale = minOf(1f, maxDim.toFloat() / maxOf(w, h))
-        return YuvFrame.even((w * scale).roundToInt()).coerceAtLeast(2) to
-            YuvFrame.even((h * scale).roundToInt()).coerceAtLeast(2)
+        return chosen.width to chosen.height
     }
 
     // ==================================================================
@@ -351,7 +350,8 @@ class MediaCodecVideoProcessor(
             clip.brightness, clip.contrast, clip.saturation,
             fadeGain,
         )
-        return YuvTransform.scale(transformed, outW, outH)
+        // Fit (not stretch) into the export frame: black bars for other shapes
+        return YuvLetterbox.fit(transformed, outW, outH)
     }
 
     /** Reads an overlay clip frame and applies its source-space transforms. */

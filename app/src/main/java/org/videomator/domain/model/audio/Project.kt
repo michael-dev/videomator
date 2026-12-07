@@ -1,6 +1,7 @@
 package org.videomator.domain.model.audio
 
 import org.videomator.domain.model.state.TimelineMarker
+import org.videomator.domain.model.video.AspectRatio
 import org.videomator.domain.model.video.VideoClip
 import org.videomator.domain.model.video.VideoResolution
 import org.videomator.domain.model.video.VideoTrack
@@ -22,6 +23,7 @@ import java.util.UUID
  * @property tracks Audio tracks (also used as sound layers under the video)
  * @property videoTracks Video tracks (base track first, then overlays)
  * @property resolution Output resolution for video projects (null = source)
+ * @property aspectRatio Picture format of the export (null = automatic, like the first clip)
  * @property frameRate Output frame rate for video projects
  * @property sampleRate Audio sample rate in Hz
  * @property bitDepth Audio bit depth in bits
@@ -46,6 +48,7 @@ data class Project(
     ),
     val videoTracks: List<VideoTrack> = emptyList(),
     var resolution: VideoResolution? = null,
+    var aspectRatio: AspectRatio? = null,
     var frameRate: Int = DEFAULT_FRAME_RATE,
     val sampleRate: Int = 44100,
     val bitDepth: Int = 16,

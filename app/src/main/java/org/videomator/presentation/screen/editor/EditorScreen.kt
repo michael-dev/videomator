@@ -129,7 +129,9 @@ import org.videomator.domain.model.audio.TrackClip
 import org.videomator.domain.model.state.PlaybackState
 import org.videomator.domain.model.state.ProcessingState
 import org.videomator.domain.model.state.TimelineState
+import org.videomator.domain.model.video.AspectRatio
 import org.videomator.domain.model.video.VideoResolution
+import org.videomator.domain.model.video.effectiveAspectRatio
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -555,8 +557,8 @@ fun EditorScreen(
             ProjectSettingsDialog(
                 project = project,
                 onDismiss = { showProjectSettings = false },
-                onApply = { name, resolution, frameRate, tempo, quality ->
-                    viewModel.applyProjectSettings(name, resolution, frameRate, tempo, quality)
+                onApply = { name, resolution, frameRate, tempo, quality, aspect ->
+                    viewModel.applyProjectSettings(name, resolution, frameRate, tempo, quality, aspect)
                 },
             )
         } else {
@@ -2495,10 +2497,11 @@ private fun SaveAsDialog(
 private fun ProjectSettingsDialog(
     project: Project,
     onDismiss: () -> Unit,
-    onApply: (name: String, resolution: VideoResolution?, frameRate: Int, tempo: Float, quality: Float) -> Unit,
+    onApply: (name: String, resolution: VideoResolution?, frameRate: Int, tempo: Float, quality: Float, aspect: AspectRatio) -> Unit,
 ) {
     var name by remember(project.id) { mutableStateOf(project.name) }
     var resolution by remember(project.id) { mutableStateOf(project.resolution) }
+    var aspect by remember(project.id) { mutableStateOf(project.effectiveAspectRatio) }
     var frameRate by remember(project.id) { mutableStateOf(project.frameRate) }
     var tempo by remember(project.id) { mutableStateOf(project.tempo) }
     var quality by remember(project.id) { mutableStateOf(project.exportQualityScale) }
@@ -2537,8 +2540,16 @@ private fun ProjectSettingsDialog(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    // Picture format (16:9 / 9:16 / 1:1 / auto) + resulting size
+                    AspectRatioPicker(
+                        project = project,
+                        selected = aspect,
+                        resolution = resolution,
+                        onSelect = { aspect = it },
+                    )
+                    // Tier = shorter edge, so the label works for every format
                     val resolutions = listOf(null to stringResource(R.string.source_resolution)) +
-                        VideoResolution.ALL.map { it to "${it.height}p (${it.width}×${it.height})" }
+                        VideoResolution.ALL.map { it to "${minOf(it.width, it.height)}p" }
                     resolutions.forEach { (res, label) ->
                         Row(
                             modifier = Modifier
@@ -2616,7 +2627,7 @@ private fun ProjectSettingsDialog(
         confirmButton = {
             // One apply call = one publish = one undo step
             Button(onClick = {
-                onApply(name, resolution, frameRate, tempo, quality)
+                onApply(name, resolution, frameRate, tempo, quality, aspect)
                 onDismiss()
             }) { Text(stringResource(R.string.action_apply)) }
         },
