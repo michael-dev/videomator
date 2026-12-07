@@ -3,8 +3,6 @@ package org.videomator.presentation.screen.editor
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.Surface
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -91,14 +90,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // ==========================================================================
-// Video preview (muted SurfaceView; audio comes from the mixer engine)
+// Video preview (muted TextureView; audio comes from the mixer engine)
 // ==========================================================================
 
 /**
  * The video preview area of the video editor.
  *
  * Shows the base-track clip under the playhead through a platform
- * MediaPlayer attached to a SurfaceView, plus the PiP overlay clips active
+ * MediaPlayer attached to a TextureView, plus the PiP overlay clips active
  * at the playhead (video overlays on their own muted TextureView players,
  * still images as composited bitmaps) scaled/positioned/faded like in the
  * export. All players are always muted: the soundtrack is played by the
@@ -128,12 +127,15 @@ fun VideoPreview(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current.density
-    val surfaceView = remember { SurfaceView(context) }
+    // TextureView (not SurfaceView): its content follows the Compose
+    // graphicsLayer rotation/flip. A SurfaceView is a separate compositor
+    // layer that ignores view rotation, so the preview showed the frame
+    // squeezed into the rotated box instead of rotated.
+    val previewView = remember { TextureView(context) }
     val overlayPlayers = remember { OverlayPreviewPlayers(context) }
     val previewState by previewStateFlow.collectAsState()
     val playerPositionMs by player.positionMs.collectAsState()
     val playheadMs by (playheadMsFlow ?: player.positionMs).collectAsState()
-    val playerVideoSize by player.videoSize.collectAsState()
 
     // Release overlay players when the preview leaves the screen
     DisposableEffect(Unit) {
@@ -152,16 +154,12 @@ fun VideoPreview(
     } else {
         16f / 9f
     }
-    val rotation = previewState.rotation
-    val swapsDimensions = rotation == 90 || rotation == 270
-
-    // If MediaPlayer already applied the rotation metadata, it reports the
-    // display (rotated) dimensions — in that case do not rotate again.
-    val playerAppliesRotation = playerVideoSize != null && swapsDimensions &&
-        playerVideoSize!!.first == previewState.displayHeight &&
-        playerVideoSize!!.second == previewState.displayWidth
-    val effectiveRotation = if (playerAppliesRotation) 0 else rotation
-    val effectiveSwaps = effectiveRotation == 90 || effectiveRotation == 270
+    // MediaPlayer renders the source rotation metadata itself (buffer
+    // transform, like VideoView), so the preview must apply ONLY the user
+    // rotation on top. Applying the total rotation rotated portrait phone
+    // videos twice.
+    val userRotation = ((previewState.userRotation % 360) + 360) % 360
+    val userSwaps = userRotation == 90 || userRotation == 270
 
     // Container: a box with the display aspect, fitted within the available
     // width and a 45%-of-screen max height (full screen when fullscreen),
@@ -179,13 +177,13 @@ fun VideoPreview(
         containerW = containerH * displayRatio
     }
 
-    // The SurfaceView is laid out with the RAW frame aspect so MediaPlayer
-    // fills it exactly (no letterbox baked into the frame); the graphicsLayer
-    // then rotates/flips it into the display orientation. For 90/270 the raw
-    // aspect is the container swapped, so the child is laid out swapped and
-    // the rotation maps it exactly onto the container.
-    val childW = if (effectiveSwaps) containerH else containerW
-    val childH = if (effectiveSwaps) containerW else containerH
+    // The TextureView is laid out with the aspect BEFORE the user rotation
+    // (= source display aspect, the player already rotated by the metadata),
+    // so the stretched frame fills it exactly; the graphicsLayer then rotates
+    // it by the user rotation. For 90/270 the child is the container swapped
+    // and the rotation maps it exactly onto the container.
+    val childW = if (userSwaps) containerH else containerW
+    val childH = if (userSwaps) containerW else containerH
 
     Box(
         modifier = modifier
@@ -209,16 +207,24 @@ fun VideoPreview(
                 .clip(RectangleShape),
             contentAlignment = Alignment.Center,
         ) {
-            AndroidView(
-                factory = { surfaceView },
+            // Flips on the outer box (applied after the rotation, like the
+            // export: rotation -> flips), rotation on the view itself.
+            Box(
                 modifier = Modifier
-                    .size(childW.dp, childH.dp)
+                    .fillMaxSize()
                     .graphicsLayer {
-                        rotationZ = effectiveRotation.toFloat()
                         if (previewState.flipHorizontal) scaleX = -1f
                         if (previewState.flipVertical) scaleY = -1f
                     },
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                AndroidView(
+                    factory = { previewView },
+                    modifier = Modifier
+                        .requiredSize(childW.dp, childH.dp)
+                        .graphicsLayer { rotationZ = userRotation.toFloat() },
+                )
+            }
 
             // PiP overlays active at the playhead, composited over the base
             // frame in track order (later tracks on top), positioned like in
@@ -232,6 +238,12 @@ fun VideoPreview(
                     1f
                 }
                 val ohDp = owDp / aspect
+                // Content before the user rotation (player/decoder already
+                // applied the source rotation): swapped box for 90/270.
+                val ovRot = ((ov.userRotation % 360) + 360) % 360
+                val ovSwaps = ovRot == 90 || ovRot == 270
+                val innerW = if (ovSwaps) ohDp else owDp
+                val innerH = if (ovSwaps) owDp else ohDp
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -246,6 +258,12 @@ fun VideoPreview(
                             if (ov.flipVertical) scaleY = -1f
                         },
                 ) {
+                  Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .requiredSize(innerW.dp, innerH.dp)
+                        .graphicsLayer { rotationZ = ovRot.toFloat() },
+                  ) {
                     if (ov.isImage) {
                         // Still image: decoded once (cached) and composited
                         val bmp by produceState<Bitmap?>(null, ov.uri, owDp) {
@@ -316,34 +334,41 @@ fun VideoPreview(
                             }
                         }
                     }
+                  }
                 }
             }
         }
 
         // Attach/detach the rendering surface with its lifecycle
-        DisposableEffect(surfaceView) {
-            val callback = object : SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: SurfaceHolder) {
-                    player.attachSurface(holder.surface)
-                }
-
-                override fun surfaceChanged(
-                    holder: SurfaceHolder,
-                    format: Int,
-                    width: Int,
-                    height: Int,
-                ) {
-                    // size changes are handled by the scaling mode
-                }
-
-                override fun surfaceDestroyed(holder: SurfaceHolder) {
-                    player.attachSurface(null)
-                }
+        DisposableEffect(previewView) {
+            var previewSurface: Surface? = null
+            fun attach(st: SurfaceTexture) {
+                previewSurface?.release()
+                previewSurface = Surface(st).also { player.attachSurface(it) }
             }
-            surfaceView.holder.addCallback(callback)
-            onDispose {
-                surfaceView.holder.removeCallback(callback)
+            fun detach() {
                 player.attachSurface(null)
+                previewSurface?.release()
+                previewSurface = null
+            }
+            previewView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) =
+                    attach(st)
+
+                // size changes: TextureView stretches the frame to the view
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
+
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                    detach()
+                    return true
+                }
+
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+            }
+            previewView.surfaceTexture?.let { attach(it) }
+            onDispose {
+                previewView.surfaceTextureListener = null
+                detach()
             }
         }
 
