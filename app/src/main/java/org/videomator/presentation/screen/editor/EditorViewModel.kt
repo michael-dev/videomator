@@ -14,6 +14,8 @@ import org.videomator.data.engine.playback.AudioMixerEngine
 import org.videomator.data.engine.playback.M4aEncoder
 import org.videomator.data.engine.playback.WavEncoder
 import org.videomator.data.engine.playback.WavHeader
+import org.videomator.data.engine.video.TextOverlayCompositor
+import org.videomator.data.engine.video.TextOverlayRenderer
 import org.videomator.data.engine.video.VideoPreviewPlayer
 import org.videomator.domain.model.audio.ClipPreset
 import org.videomator.domain.model.audio.Project
@@ -26,6 +28,7 @@ import org.videomator.domain.model.state.TimelineMarker
 import org.videomator.domain.model.state.TimelineState
 import org.videomator.domain.model.video.AspectRatio
 import org.videomator.domain.model.video.Slideshow
+import org.videomator.domain.model.video.TextOverlay
 import org.videomator.domain.model.video.VideoClip
 import org.videomator.domain.model.video.VideoPreset
 import org.videomator.domain.model.video.VideoResolution
@@ -1802,7 +1805,120 @@ class EditorViewModel(
 
     /** Loads a still-image overlay frame for the preview (cached by the thumbnail cache). */
     suspend fun loadOverlayImage(uri: String, widthPx: Int): Bitmap? =
-        thumbnailCache.getImage(uri, widthPx.coerceAtLeast(64))
+        if (TextOverlayCompositor.isTextImage(uri)) {
+            // Text PNGs need their alpha channel (the thumbnail cache stores JPEG)
+            withContext(Dispatchers.IO) { TextOverlayCompositor.loadBitmap(uri) }
+        } else {
+            thumbnailCache.getImage(uri, widthPx.coerceAtLeast(64))
+        }
+
+    // ====================================================================
+    // VIDEO — text / title overlays
+    // ====================================================================
+
+    /**
+     * Adds a text overlay clip at the playhead: the text is rendered to a
+     * transparent PNG and placed on the first overlay track that is free for
+     * the clip's duration (a new overlay track otherwise).
+     */
+    fun addTextOverlay(overlay: TextOverlay, position: TextOverlay.Position) {
+        val project = currentProject ?: return
+        if (overlay.text.isBlank()) return
+        if (project.baseVideoTrack == null) {
+            _messages.value = str(R.string.text_need_base_video)
+            return
+        }
+        val start = playheadMs.value.coerceAtLeast(0L)
+        val duration = VideoClip.DEFAULT_IMAGE_DURATION_MS
+        viewModelScope.launch {
+            try {
+                val rendered = withContext(Dispatchers.IO) {
+                    TextOverlayRenderer.renderToFile(appModule.appContext, overlay)
+                }
+                var working = currentProject ?: return@launch
+                var trackId = TextOverlay.findFreeOverlayTrack(working, start, start + duration)
+                if (trackId == null) {
+                    val newTrack = VideoTrack(
+                        id = working.videoTracks.size + 1,
+                        name = "Layer ${working.videoTracks.size + 1}",
+                        isOverlay = true,
+                    )
+                    working = working.addVideoTrack(newTrack)
+                    trackId = newTrack.id
+                }
+                val clip = VideoClip(
+                    uri = rendered.path,
+                    name = overlay.displayName,
+                    offsetMs = start,
+                    durationMs = duration,
+                    endTrimMs = duration,
+                    sourceWidth = rendered.width,
+                    sourceHeight = rendered.height,
+                    hasAudio = false,
+                    isImage = true,
+                    textOverlay = overlay,
+                    overlayScale = TextOverlay.overlayScaleFor(rendered.width),
+                    posX = 0.5f,
+                    posY = position.posY,
+                )
+                val updated = working.updateVideoTrack(trackId) { t ->
+                    t.copy(clips = (t.clips + clip).toMutableList())
+                }
+                publish(updated)
+                prepareProjectAsync(updated)
+                loadThumbnailAsync(clip, 0L)
+                selectVideoClip(clip.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Text overlay failed", e)
+                _messages.value = str(R.string.text_failed, e.message)
+            }
+        }
+    }
+
+    /**
+     * Replaces the text of the text clip [clipId]: re-renders the PNG and
+     * keeps timing, fades and any user size change (scaled by the new width).
+     * [position] moves the text to a preset (null = keep the current spot).
+     */
+    fun updateTextOverlay(clipId: String, overlay: TextOverlay, position: TextOverlay.Position?) {
+        if (overlay.text.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val rendered = withContext(Dispatchers.IO) {
+                    TextOverlayRenderer.renderToFile(appModule.appContext, overlay)
+                }
+                val project = currentProject ?: return@launch
+                val (track, old) = project.findVideoClip(clipId) ?: return@launch
+                val scale = if (old.sourceWidth > 0) {
+                    (old.overlayScale * rendered.width / old.sourceWidth)
+                        .coerceIn(VideoClip.MIN_OVERLAY_SCALE, VideoClip.MAX_OVERLAY_SCALE)
+                } else {
+                    TextOverlay.overlayScaleFor(rendered.width)
+                }
+                val newClip = old.copy(
+                    uri = rendered.path,
+                    name = overlay.displayName,
+                    sourceWidth = rendered.width,
+                    sourceHeight = rendered.height,
+                    textOverlay = overlay,
+                    overlayScale = scale,
+                    posY = position?.posY ?: old.posY,
+                )
+                val updated = project.updateVideoTrack(track.id) { t ->
+                    t.copy(clips = t.clips.map { if (it.id == clipId) newClip else it }.toMutableList())
+                }
+                publish(updated)
+                loadThumbnailAsync(newClip, 0L)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Text overlay update failed", e)
+                _messages.value = str(R.string.text_failed, e.message)
+            }
+        }
+    }
 
     // ====================================================================
     // VIDEO — track management

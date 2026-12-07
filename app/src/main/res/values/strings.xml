@@ -350,4 +350,31 @@
     <string name="transition_seconds">%1$s s</string>
     <string name="transition_hint">The crossfade uses the parts of the videos you trimmed away. If there are none, the first or last picture is held.</string>
     <string name="transition_marker">Transition</string>
+    <!-- Text / title overlays -->
+    <string name="text_add">Add text</string>
+    <string name="text_edit">Edit text</string>
+    <string name="text_label">Text</string>
+    <string name="text_placeholder">e.g. My presentation</string>
+    <string name="text_size">Size</string>
+    <string name="text_size_small">Small</string>
+    <string name="text_size_medium">Medium</string>
+    <string name="text_size_large">Large</string>
+    <string name="text_size_xlarge">Huge</string>
+    <string name="text_color">Color</string>
+    <string name="text_color_white">White</string>
+    <string name="text_color_black">Black</string>
+    <string name="text_color_yellow">Yellow</string>
+    <string name="text_color_red">Red</string>
+    <string name="text_color_blue">Blue</string>
+    <string name="text_color_green">Green</string>
+    <string name="text_background">Dark bar behind the text</string>
+    <string name="text_position">Position</string>
+    <string name="text_pos_top">Top</string>
+    <string name="text_pos_center">Center</string>
+    <string name="text_pos_bottom">Bottom</string>
+    <string name="text_hint">The text appears at the playhead for 5 seconds. You can make it longer or shorter on the timeline.</string>
+    <string name="text_ok">OK</string>
+    <string name="text_cancel">Cancel</string>
+    <string name="text_need_base_video">Import a video first: text is shown on top of a video</string>
+    <string name="text_failed">Could not create the text: %1$s</string>
 </resources>

@@ -53,6 +53,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1441,6 +1442,7 @@ fun VideoClipSettingsSheet(
     viewModel: EditorViewModel,
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
+    onEditText: (String) -> Unit = {},
 ) {
     val selectedClipIds by viewModel.selectedVideoClipIds.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
@@ -1470,6 +1472,13 @@ fun VideoClipSettingsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(12.dp))
+            if (clip.isText) {
+                Button(
+                    onClick = { onEditText(clip.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.text_edit)) }
+                Spacer(Modifier.height(12.dp))
+            }
 
             // Rotate + flips
             Row(

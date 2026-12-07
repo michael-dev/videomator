@@ -190,11 +190,17 @@ data class VideoClip(
     val isImage: Boolean = false,
     /** Slow zoom over the clip duration (photos on the base track, slideshow). */
     var kenBurns: Boolean = false,
+    /** Text parameters when this image clip is a rendered text overlay (null otherwise). */
+    val textOverlay: TextOverlay? = null,
     var thumbnailPath: String? = null,
     var isSelected: Boolean = false,
     var color: Long? = null,
     var transitionOut: VideoTransition? = null,
 ) : Serializable {
+
+    /** True when this clip is a text/title overlay (rendered to an image). */
+    val isText: Boolean
+        get() = textOverlay != null
 
     /** Visible source duration in milliseconds (within trims). */
     val effectiveDurationMs: Long

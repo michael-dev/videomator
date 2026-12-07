@@ -74,6 +74,8 @@ class MediaCodecVideoProcessor(
 
     /** Photo clips on the base track (slideshow), cached per photo. */
     private val slideshowFrames = SlideshowFrames()
+    /** Scaled text-overlay pixels, per path and size (cleared per export). */
+    private val textPixels = mutableMapOf<String, TextOverlayCompositor.Pixels?>()
 
     // ==================================================================
     // Project rendering
@@ -213,6 +215,7 @@ class MediaCodecVideoProcessor(
         val readers = mutableMapOf<String, VideoFrameReader>()
         // Still-image sources (PiP image overlays) are decoded once per path
         val imageFrames = mutableMapOf<String, YuvFrame?>()
+        textPixels.clear()
         try {
             for (i in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
@@ -310,6 +313,16 @@ class MediaCodecVideoProcessor(
             val clip = overlayTrack.clips.firstOrNull {
                 tMs >= it.timelineStartMs && tMs < it.timelineEndMs
             } ?: continue
+            if (clip.isText) {
+                // Text overlays: transparent PNG blended with per-pixel alpha
+                frame = TextOverlayCompositor.place(
+                    frame, clip.uri, clip.overlayScale, clip.posX, clip.posY,
+                    (clip.opacity * clip.fadeGainAt(tMs - clip.offsetMs, clip.timelineDurationMs))
+                        .coerceIn(0f, 1f),
+                    textPixels,
+                )
+                continue
+            }
             val overlayFrame = readOverlayFrame(clip, readers, imageFrames, tMs) ?: continue
             val alpha = (clip.opacity * clip.fadeGainAt(
                 tMs - clip.offsetMs, clip.timelineDurationMs,
