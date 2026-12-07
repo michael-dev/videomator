@@ -19,5 +19,5 @@ jobs:
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
       - uses: actions/upload-artifact@v7
         with:
-          name: videomator-debug-apk
+          name: videomatorng-debug-apk
           path: app/build/outputs/apk/debug/*.apk
