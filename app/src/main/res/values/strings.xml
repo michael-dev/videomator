@@ -300,4 +300,7 @@
         <item quantity="one">%1$d track</item>
         <item quantity="other">%1$d tracks</item>
     </plurals>
+    <!-- Photo slideshow (photos on the base video track) -->
+    <string name="slideshow_zoom_off">Zoom effect: off</string>
+    <string name="slideshow_zoom_on">Zoom effect: on</string>
 </resources>

@@ -300,4 +300,7 @@
         <item quantity="one">%1$d Spur</item>
         <item quantity="other">%1$d Spuren</item>
     </plurals>
+    <!-- Foto-Diashow (Fotos auf der Haupt-Videospur) -->
+    <string name="slideshow_zoom_off">Zoom-Effekt: aus</string>
+    <string name="slideshow_zoom_on">Zoom-Effekt: an</string>
 </resources>

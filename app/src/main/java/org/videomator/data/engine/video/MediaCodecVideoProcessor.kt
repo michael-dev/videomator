@@ -67,6 +67,9 @@ class MediaCodecVideoProcessor(
         private const val RENDER_DIR = "renders"
     }
 
+    /** Photo clips on the base track (slideshow), cached per photo. */
+    private val slideshowFrames = SlideshowFrames()
+
     // ==================================================================
     // Project rendering
     // ==================================================================
@@ -160,6 +163,10 @@ class MediaCodecVideoProcessor(
                 YuvFrame.even(it.height).coerceAtLeast(2)
         }
         val first = project.baseVideoTrack?.clips?.firstOrNull()
+        // Photo-led project (slideshow): Full HD in the photo's orientation
+        if (first?.isImage == true) {
+            return org.videomator.domain.model.video.Slideshow.defaultOutputSize(first.displayWidth, first.displayHeight)
+        }
         val w = first?.displayWidth?.takeIf { it > 0 } ?: VideoRenderSpec.DEFAULT_WIDTH
         val h = first?.displayHeight?.takeIf { it > 0 } ?: VideoRenderSpec.DEFAULT_HEIGHT
         // Cap at 1080p keeping the aspect ratio
@@ -341,6 +348,12 @@ class MediaCodecVideoProcessor(
         outW: Int,
         outH: Int,
     ): YuvFrame? {
+        if (clip.isImage) {
+            // Photo (slideshow): fitted with black bars, optional slow zoom
+            return slideshowFrames.baseImageFrame(clip, tMs, outW, outH) {
+                rawFrameAt(clip, readers, imageFrames, tMs)
+            }
+        }
         val raw = rawFrameAt(clip, readers, imageFrames, tMs) ?: return null
         val totalRotation = clip.totalRotation
         val fadeGain = clip.fadeGainAt(tMs - clip.offsetMs, clip.timelineDurationMs)
