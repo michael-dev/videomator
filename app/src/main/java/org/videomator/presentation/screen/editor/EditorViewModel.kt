@@ -28,6 +28,7 @@ import org.videomator.domain.model.video.VideoClip
 import org.videomator.domain.model.video.VideoPreset
 import org.videomator.domain.model.video.VideoResolution
 import org.videomator.domain.model.video.VideoTrack
+import org.videomator.domain.model.video.VideoTransition
 import org.videomator.domain.repository.ProjectRepository
 import org.videomator.domain.usecase.project.ImportAudioUseCase
 import org.videomator.domain.usecase.video.ImportVideoUseCase
@@ -1695,6 +1696,7 @@ class EditorViewModel(
                 nextClipPath = nextClip?.uri,
                 msToClipEnd = (clip.timelineEndMs - posMs).coerceAtLeast(0L),
                 overlays = overlayPreviewsAt(project, posMs),
+                transition = transitionPreviewAt(project, posMs),
             )
         } else {
             VideoPreviewState(
@@ -1741,6 +1743,45 @@ class EditorViewModel(
                 )
             }
     }
+
+    // ====================================================================
+    // VIDEO — clip transitions (UI in TransitionUi.kt)
+    // ====================================================================
+
+    private val _transitionEditClipId = MutableStateFlow<String?>(null)
+
+    /** Base-track clip whose transition dialog is open (null = closed). */
+    val transitionEditClipId: StateFlow<String?> = _transitionEditClipId.asStateFlow()
+
+    fun openTransitionEditor(clipId: String) {
+        _transitionEditClipId.value = clipId
+    }
+
+    fun closeTransitionEditor() {
+        _transitionEditClipId.value = null
+    }
+
+    /** Current transition after [clipId] (null = hard cut). */
+    fun transitionOf(clipId: String): VideoTransition? =
+        currentProject?.allVideoClips?.firstOrNull { it.id == clipId }?.transitionOut
+
+    /** Sets (or removes, with null) the transition from [clipId] to the next clip. Undoable. */
+    fun setTransition(clipId: String, transition: VideoTransition?) {
+        val project = currentProject ?: return
+        val track = project.videoTracks.firstOrNull { t -> t.clips.any { it.id == clipId } } ?: return
+        val updated = project.updateVideoTrack(track.id) { t ->
+            t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id == clipId) c.copy(transitionOut = transition) else c
+                }.toMutableList(),
+            )
+        }
+        publish(updated)
+    }
+
+    /** Loads a still frame of a clip for the transition preview (thumbnail cache). */
+    suspend fun loadTransitionFrame(clip: VideoClip, sourceMs: Long, widthPx: Int): Bitmap? =
+        thumbnailCache.getThumbnail(clip, sourceMs, widthPx.coerceIn(64, 1280))
 
     /** Loads a still-image overlay frame for the preview (cached by the thumbnail cache). */
     suspend fun loadOverlayImage(uri: String, widthPx: Int): Bitmap? =
@@ -2244,7 +2285,7 @@ class EditorViewModel(
         val relMs = split - clipStart
         val srcSplit = clip.startTrimMs + (relMs * clip.speed).toLong()
 
-        val left = clip.copy(endTrimMs = srcSplit, fadeOutMs = 0L)
+        val left = clip.copy(endTrimMs = srcSplit, fadeOutMs = 0L, transitionOut = null)
         val right = clip.copy(
             id = UUID.randomUUID().toString(),
             offsetMs = split,
@@ -2740,6 +2781,8 @@ data class VideoPreviewState(
     val msToClipEnd: Long = Long.MAX_VALUE,
     /** PiP overlay clips active at the playhead (track order = z-order). */
     val overlays: List<OverlayPreviewState> = emptyList(),
+    /** Clip transition active at the playhead (see TransitionUi.kt). */
+    val transition: TransitionPreviewState? = null,
 ) {
     companion object {
         val EMPTY = VideoPreviewState(null, 0L, false, null)

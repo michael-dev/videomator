@@ -229,6 +229,13 @@ fun VideoPreview(
                 )
             }
 
+            // Clip transition (crossfade still / dip to black) over the base frame
+            TransitionPreviewLayer(
+                state = previewState.transition,
+                viewModel = viewModel,
+                widthPx = (containerW * density).toInt(),
+            )
+
             // PiP overlays active at the playhead, composited over the base
             // frame in track order (later tracks on top), positioned like in
             // the export: width = overlayScale * container width, aspect from
@@ -1170,6 +1177,14 @@ private fun VideoTrackLane(
                 onClipDragCancel = onClipDragCancel,
             )
         }
+
+        // Transition buttons at the cuts of the base track
+        TransitionMarkers(
+            track = track,
+            dpPerMs = dpPerMs,
+            laneHeight = height,
+            onClick = { viewModel.openTransitionEditor(it) },
+        )
 
         // Drop-point marker: where the next video import will land
         if (dropPointMs != null) {

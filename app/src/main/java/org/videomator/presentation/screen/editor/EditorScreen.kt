@@ -1,5 +1,7 @@
 package org.videomator.presentation.screen.editor
 
+import androidx.compose.material.icons.filled.Compare
+import org.videomator.domain.model.video.VideoTransitions
 import androidx.compose.ui.res.stringResource
 import org.videomator.presentation.quantityString
 import org.videomator.R
@@ -573,6 +575,9 @@ fun EditorScreen(
         )
     }
 
+    // Transition dialog (toolbar button or marker at a cut)
+    TransitionDialogHost(viewModel)
+
     // Clip settings sheet (opened by the gear button in the function bar)
     if (showClipSettings && selectedVideoClipIds.isNotEmpty()) {
         VideoClipSettingsSheet(
@@ -802,6 +807,12 @@ fun EditorScreen(
                             viewModel.fitToContent(timelineViewportDp)
                         },
                         onZoomToSelection = { viewModel.zoomToSelection(timelineViewportDp) },
+                        canTransition = selectedVideoClipIds.size == 1 && project.baseVideoTrack?.let {
+                            VideoTransitions.canHaveTransition(it, selectedVideoClipIds.first())
+                        } == true,
+                        onTransition = if (project.videoTracks.isNotEmpty()) ({
+                            selectedVideoClipIds.firstOrNull()?.let { viewModel.openTransitionEditor(it) }
+                        }) else null,
                     )
 
                     if (project.videoTracks.isNotEmpty()) {
@@ -1078,6 +1089,8 @@ internal fun EditToolbar(
     onZoomOut: () -> Unit,
     onFit: () -> Unit,
     onZoomToSelection: () -> Unit,
+    canTransition: Boolean = false,
+    onTransition: (() -> Unit)? = null,
 ) {
     val hasSelection = selectionCount > 0
     Surface(tonalElevation = 2.dp) {
@@ -1140,6 +1153,12 @@ internal fun EditToolbar(
             }
             IconButton(onClick = onZoomToSelection, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Filled.Crop, contentDescription = stringResource(R.string.zoom_to_selection))
+            }
+            // Transition from the selected base clip to the next one
+            if (onTransition != null) {
+                IconButton(onClick = onTransition, enabled = canTransition, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Compare, contentDescription = stringResource(R.string.transition_to_next))
+                }
             }
 
             ToolbarDivider()

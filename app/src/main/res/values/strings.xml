@@ -300,4 +300,13 @@
         <item quantity="one">%1$d track</item>
         <item quantity="other">%1$d tracks</item>
     </plurals>
+    <!-- Feature: clip transitions -->
+    <string name="transition_to_next">Transition to next clip</string>
+    <string name="transition_none">Hard cut (no transition)</string>
+    <string name="transition_crossfade">Crossfade</string>
+    <string name="transition_dip_black">Fade through black</string>
+    <string name="transition_duration">Duration</string>
+    <string name="transition_seconds">%1$s s</string>
+    <string name="transition_hint">The crossfade uses the parts of the videos you trimmed away. If there are none, the first or last picture is held.</string>
+    <string name="transition_marker">Transition</string>
 </resources>
