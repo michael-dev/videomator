@@ -1,5 +1,7 @@
 package org.videomator.presentation.screen.editor
 
+import androidx.compose.ui.res.stringResource
+import org.videomator.R
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -283,7 +285,7 @@ fun EditorScreen(
         if (granted) {
             if (viewModel.startRecording()) showRecordDialog = true
         } else {
-            errorMessage = "Microphone permission denied"
+            errorMessage = context.getString(R.string.err_mic_denied)
         }
     }
 
@@ -310,7 +312,7 @@ fun EditorScreen(
         when (val s = uiState) {
             is EditorUiState.Error -> errorMessage = s.message
             is EditorUiState.ExportSuccess -> {
-                infoMessage = "Export completed"
+                infoMessage = context.getString(R.string.export_completed)
                 exportedUri = runCatching { Uri.parse(s.filePath) }.getOrNull()
             }
             else -> {}
@@ -320,10 +322,10 @@ fun EditorScreen(
     errorMessage?.let { msg ->
         AlertDialog(
             onDismissRequest = { errorMessage = null },
-            title = { Text("Error") },
+            title = { Text(stringResource(R.string.title_error)) },
             text = { Text(msg) },
             confirmButton = {
-                Button(onClick = { errorMessage = null }) { Text("OK") }
+                Button(onClick = { errorMessage = null }) { Text(stringResource(R.string.ok)) }
             }
         )
     }
@@ -352,10 +354,10 @@ fun EditorScreen(
     infoMessage?.let { msg ->
         AlertDialog(
             onDismissRequest = { infoMessage = null; exportedUri = null },
-            title = { Text("Done") },
+            title = { Text(stringResource(R.string.title_done)) },
             text = { Text(msg) },
             confirmButton = {
-                Button(onClick = { infoMessage = null; exportedUri = null }) { Text("OK") }
+                Button(onClick = { infoMessage = null; exportedUri = null }) { Text(stringResource(R.string.ok)) }
             },
             dismissButton = if (exportedUri != null) {
                 {
@@ -385,10 +387,10 @@ fun EditorScreen(
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             runCatching {
-                                context.startActivity(Intent.createChooser(intent, "Open with"))
+                                context.startActivity(Intent.createChooser(intent, context.getString(R.string.open_with)))
                             }
                         }
-                    }) { Text("Open") }
+                    }) { Text(stringResource(R.string.action_open)) }
                 }
             } else null
         )
@@ -400,15 +402,15 @@ fun EditorScreen(
         var ripple by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete clips") },
+            title = { Text(stringResource(R.string.delete_clips_title)) },
             text = {
                 Column {
-                    Text("Delete ${videoCount + audioCount} selected clip(s)?")
+                    Text(stringResource(R.string.delete_clips_message, videoCount + audioCount))
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = ripple, onCheckedChange = { ripple = it })
                         Text(
-                            "Close gaps (ripple delete)",
+                            stringResource(R.string.ripple_delete),
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -419,10 +421,10 @@ fun EditorScreen(
                     showDeleteConfirm = false
                     if (videoCount > 0) viewModel.deleteSelectedVideoClips(ripple)
                     if (audioCount > 0) viewModel.deleteSelectedClips(ripple)
-                }) { Text("Delete") }
+                }) { Text(stringResource(R.string.action_delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -443,7 +445,7 @@ fun EditorScreen(
                 viewModel.cancelRecording()
                 showRecordDialog = false
             },
-            title = { Text("Recording") },
+            title = { Text(stringResource(R.string.recording)) },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -459,7 +461,7 @@ fun EditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        "Microphone level",
+                        stringResource(R.string.mic_level),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -469,13 +471,13 @@ fun EditorScreen(
                 Button(onClick = {
                     showRecordDialog = false
                     viewModel.stopRecordingAndAdd()
-                }) { Text("Stop & add") }
+                }) { Text(stringResource(R.string.stop_and_add)) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     showRecordDialog = false
                     viewModel.cancelRecording()
-                }) { Text("Discard") }
+                }) { Text(stringResource(R.string.discard)) }
             }
         )
     }
@@ -486,16 +488,16 @@ fun EditorScreen(
         val hasAudio = project?.hasAudioContent == true
         AlertDialog(
             onDismissRequest = { showExportDialog = false },
-            title = { Text("Export project") },
+            title = { Text(stringResource(R.string.export_project)) },
             text = {
                 Text(
                     when {
                         hasVideo && hasAudio ->
-                            "Render the video timeline to MP4 (H.264 + AAC), or mix the audio down to WAV/M4A."
+                            stringResource(R.string.export_hint_both)
                         hasVideo ->
-                            "Render the whole timeline (video tracks + audio) to an MP4 file (H.264 + AAC)."
+                            stringResource(R.string.export_hint_video)
                         else ->
-                            "Mix down the whole timeline to a single audio file."
+                            stringResource(R.string.export_hint_audio)
                     }
                 )
             },
@@ -512,7 +514,7 @@ fun EditorScreen(
                         Button(onClick = {
                             showExportDialog = false
                             exportWavPicker.launch(exportFileName("wav"))
-                        }) { Text("WAV (lossless)") }
+                        }) { Text(stringResource(R.string.wav_lossless)) }
                         Spacer(Modifier.height(4.dp))
                         OutlinedButton(onClick = {
                             showExportDialog = false
@@ -522,7 +524,7 @@ fun EditorScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showExportDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showExportDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -533,11 +535,11 @@ fun EditorScreen(
         val project = (uiState as? EditorUiState.Loaded)?.project
         if (project != null) {
             SaveAsDialog(
-                initialName = "${project.name} (copy)",
+                initialName = stringResource(R.string.name_copy, project.name),
                 onDismiss = { showSaveAsDialog = false },
                 onSave = { name ->
                     viewModel.saveProjectAs(name) { path ->
-                        infoMessage = if (path != null) "Saved as \"$name\"" else "Save failed"
+                        infoMessage = if (path != null) context.getString(R.string.saved_as, name) else context.getString(R.string.save_failed)
                     }
                 },
             )
@@ -628,7 +630,7 @@ fun EditorScreen(
                                 )
                                 if (isDirty) {
                                     Text(
-                                        "unsaved changes",
+                                        stringResource(R.string.unsaved_changes),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.tertiary
                                     )
@@ -637,28 +639,28 @@ fun EditorScreen(
                         },
                         navigationIcon = {
                             IconButton(onClick = onBackClick) {
-                                Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                                Icon(Icons.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                             }
                         },
                         actions = {
                             IconButton(onClick = { viewModel.undo() }, enabled = canUndo) {
-                                Icon(Icons.Filled.Undo, contentDescription = "Undo")
+                                Icon(Icons.Filled.Undo, contentDescription = stringResource(R.string.undo))
                             }
                             IconButton(onClick = { viewModel.redo() }, enabled = canRedo) {
-                                Icon(Icons.Filled.Redo, contentDescription = "Redo")
+                                Icon(Icons.Filled.Redo, contentDescription = stringResource(R.string.redo))
                             }
                             IconButton(onClick = {
                                 viewModel.saveProject { path ->
-                                    infoMessage = if (path != null) "Project saved" else "Save failed"
+                                    infoMessage = if (path != null) context.getString(R.string.project_saved) else context.getString(R.string.save_failed)
                                 }
                             }) {
-                                Icon(Icons.Filled.Save, contentDescription = "Save project")
+                                Icon(Icons.Filled.Save, contentDescription = stringResource(R.string.save_project))
                             }
                             IconButton(onClick = { showExportDialog = true }) {
-                                Icon(Icons.Filled.Upload, contentDescription = "Export")
+                                Icon(Icons.Filled.Upload, contentDescription = stringResource(R.string.export))
                             }
                             IconButton(onClick = onSettingsClick) {
-                                Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
                             }
                             IconButton(onClick = {
                                 // Top "+": unified import — audio, video and image
@@ -669,32 +671,32 @@ fun EditorScreen(
                             }) {
                                 Icon(
                                     Icons.Filled.Add,
-                                    contentDescription = "Import audio, video or image"
+                                    contentDescription = stringResource(R.string.import_any)
                                 )
                             }
                             IconButton(onClick = { showTopMenu = true }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
                             }
                             DropdownMenu(
                                 expanded = showTopMenu,
                                 onDismissRequest = { showTopMenu = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Save as...") },
+                                    text = { Text(stringResource(R.string.save_as)) },
                                     onClick = {
                                         showTopMenu = false
                                         showSaveAsDialog = true
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Project settings") },
+                                    text = { Text(stringResource(R.string.project_settings)) },
                                     onClick = {
                                         showTopMenu = false
                                         showProjectSettings = true
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Split all at playhead") },
+                                    text = { Text(stringResource(R.string.split_all)) },
                                     onClick = {
                                         showTopMenu = false
                                         viewModel.splitAllAtPlayhead()
@@ -861,11 +863,11 @@ fun EditorScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            "Error: ${state.message}",
+                            stringResource(R.string.error_with_message, state.message),
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(16.dp)
                         )
-                        Button(onClick = { viewModel.newProject() }) { Text("New project") }
+                        Button(onClick = { viewModel.newProject() }) { Text(stringResource(R.string.new_project)) }
                     }
                 }
             }
@@ -907,7 +909,7 @@ fun EditorScreen(
         // cancelled: the render loops check the coroutine context.
         if (processingState.isProcessing) {
             val processing = processingState as? ProcessingState.Processing
-            val message = processing?.message ?: "Working..."
+            val message = processing?.message ?: stringResource(R.string.working)
             val progress = processing?.progress?.coerceIn(0f, 1f) ?: 0f
             // Wall clock of the current operation: the overlay is composed only
             // while processing, so remembering the start time here captures the
@@ -968,16 +970,16 @@ fun EditorScreen(
                         val eta = etaMin
                         Text(
                             if (eta != null) {
-                                "Trascorsi ${formatTimeMs(elapsedMs)} (stima ~$eta min)"
+                                stringResource(R.string.elapsed_eta, formatTimeMs(elapsedMs), eta)
                             } else {
-                                "Trascorsi ${formatTimeMs(elapsedMs)}"
+                                stringResource(R.string.elapsed, formatTimeMs(elapsedMs))
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
                         TextButton(onClick = { viewModel.cancelProcessing() }) {
-                            Text("Cancel")
+                            Text(stringResource(R.string.action_cancel))
                         }
                     }
                 }
@@ -1021,12 +1023,12 @@ internal fun TransportBar(
             ) {
                 Icon(
                     if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    contentDescription = if (isPlaying) stringResource(R.string.pause) else stringResource(R.string.play),
                     modifier = Modifier.size(28.dp)
                 )
             }
             IconButton(onClick = onStop, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Stop, contentDescription = "Stop")
+                Icon(Icons.Filled.Stop, contentDescription = stringResource(R.string.stop))
             }
             Text(
                 text = "${formatTimeMs(positionMs)} / ${formatTimeMs(durationMs)}",
@@ -1093,37 +1095,37 @@ internal fun EditToolbar(
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        "$selectionCount selected",
+                        stringResource(R.string.n_selected, selectionCount),
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
             IconButton(onClick = onSelectAll, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.SelectAll, contentDescription = "Select all clips")
+                Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all_clips))
             }
             IconButton(onClick = onSplit, enabled = hasSelection && canSplit, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ContentCut, contentDescription = "Split at playhead")
+                Icon(Icons.Filled.ContentCut, contentDescription = stringResource(R.string.split_at_playhead))
             }
             IconButton(onClick = onMerge, enabled = hasSelection && canMerge, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.CallMerge, contentDescription = "Merge selected clips")
+                Icon(Icons.Filled.CallMerge, contentDescription = stringResource(R.string.merge_selected))
             }
             IconButton(onClick = onDuplicateSelected, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ContentCopy, contentDescription = "Duplicate selected")
+                Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.duplicate_selected))
             }
             IconButton(onClick = onDeleteSelected, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
                 Icon(
                     Icons.Filled.Delete,
-                    contentDescription = "Delete selected clips",
+                    contentDescription = stringResource(R.string.delete_selected_clips),
                     tint = MaterialTheme.colorScheme.error
                 )
             }
             // Fine positioning of the selection by one grid step
             IconButton(onClick = onNudgeBack, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ChevronLeft, contentDescription = "Nudge selection left")
+                Icon(Icons.Filled.ChevronLeft, contentDescription = stringResource(R.string.nudge_left))
             }
             IconButton(onClick = onNudgeForward, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ChevronRight, contentDescription = "Nudge selection right")
+                Icon(Icons.Filled.ChevronRight, contentDescription = stringResource(R.string.nudge_right))
             }
             IconButton(
                 onClick = onOpenClipSettings,
@@ -1132,26 +1134,26 @@ internal fun EditToolbar(
             ) {
                 Icon(
                     Icons.Filled.Settings,
-                    contentDescription = "Clip functions (volume, pitch, speed, fades)",
+                    contentDescription = stringResource(R.string.clip_functions),
                 )
             }
             IconButton(onClick = onZoomToSelection, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Crop, contentDescription = "Zoom to selection")
+                Icon(Icons.Filled.Crop, contentDescription = stringResource(R.string.zoom_to_selection))
             }
 
             ToolbarDivider()
 
             // --- Timeline session tools ---
             IconButton(onClick = onRecord, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Mic, contentDescription = "Record audio")
+                Icon(Icons.Filled.Mic, contentDescription = stringResource(R.string.record_audio))
             }
             IconButton(onClick = onAddMarker, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Flag, contentDescription = "Add marker at playhead")
+                Icon(Icons.Filled.Flag, contentDescription = stringResource(R.string.add_marker))
             }
             IconButton(onClick = onToggleMetronome, modifier = Modifier.size(36.dp)) {
                 Icon(
                     Icons.Filled.MusicNote,
-                    contentDescription = "Metronome",
+                    contentDescription = stringResource(R.string.metronome),
                     tint = if (metronomeOn) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -1168,24 +1170,24 @@ internal fun EditToolbar(
             }
             if (loopRange != null) {
                 IconButton(onClick = onClearLoop, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.Clear, contentDescription = "Clear loop")
+                    Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.clear_loop))
                 }
             }
             TextButton(onClick = onToggleSnap, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text(if (snapEnabled) "Snap on" else "Snap off")
+                Text(if (snapEnabled) stringResource(R.string.snap_on) else stringResource(R.string.snap_off))
             }
 
             ToolbarDivider()
 
             // --- Timeline view ---
             IconButton(onClick = onZoomOut, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
+                Icon(Icons.Filled.ZoomOut, contentDescription = stringResource(R.string.zoom_out))
             }
             IconButton(onClick = onZoomIn, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
+                Icon(Icons.Filled.ZoomIn, contentDescription = stringResource(R.string.zoom_in))
             }
             IconButton(onClick = onFit, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.FitScreen, contentDescription = "Fit whole project")
+                Icon(Icons.Filled.FitScreen, contentDescription = stringResource(R.string.fit_project))
             }
 
             ToolbarDivider()
@@ -1653,7 +1655,7 @@ private fun TimelineArea(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Add layer")
+                                Text(stringResource(R.string.add_layer))
                             }
                         }
                     }
@@ -1985,7 +1987,7 @@ internal fun TrackHeader(
                 Spacer(Modifier.weight(1f))
                 Icon(
                     Icons.Filled.Delete,
-                    contentDescription = "Remove layer",
+                    contentDescription = stringResource(R.string.remove_layer),
                     tint = Color(0xFF9E9E9E),
                     modifier = Modifier
                         .size(16.dp)
@@ -2010,7 +2012,7 @@ internal fun TrackHeader(
                     onClick = onToggleSolo
                 )
                 Text(
-                    "${track.clips.size} clips",
+                    stringResource(R.string.n_clips, track.clips.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFF9E9E9E),
                     maxLines = 1
@@ -2028,7 +2030,7 @@ internal fun TrackHeader(
                 )
                 Icon(
                     Icons.Filled.Delete,
-                    contentDescription = "Remove track",
+                    contentDescription = stringResource(R.string.remove_track),
                     tint = Color(0xFF9E9E9E),
                     modifier = Modifier
                         .size(16.dp)
@@ -2194,7 +2196,7 @@ internal fun TrackLane(
         ) {
             Icon(
                 Icons.Filled.Add,
-                contentDescription = "Import audio here",
+                contentDescription = stringResource(R.string.import_audio_here),
                 tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(18.dp)
             )
@@ -2456,12 +2458,12 @@ private fun SaveAsDialog(
     var name by remember { mutableStateOf(initialName) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Save as new project") },
+        title = { Text(stringResource(R.string.save_as_new_project)) },
         text = {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Project name") },
+                label = { Text(stringResource(R.string.project_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -2473,10 +2475,10 @@ private fun SaveAsDialog(
                     onDismiss()
                 },
                 enabled = name.trim().isNotEmpty(),
-            ) { Text("Save") }
+            ) { Text(stringResource(R.string.save)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }
@@ -2500,7 +2502,7 @@ private fun ProjectSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Project settings") },
+        title = { Text(stringResource(R.string.project_settings)) },
         text = {
             Column(
                 modifier = Modifier
@@ -2511,24 +2513,23 @@ private fun ProjectSettingsDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Project name") },
+                    label = { Text(stringResource(R.string.project_name)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    "${project.tracks.size + project.videoTracks.size} tracks • " +
-                        "${project.totalClips} clips • ${formatTimeMs(project.totalDurationMs)}",
+                    stringResource(R.string.project_summary, project.tracks.size + project.videoTracks.size, project.totalClips, formatTimeMs(project.totalDurationMs)),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 if (project.hasVideoClips) {
                     Text(
-                        "Video output (MP4 export)",
+                        stringResource(R.string.video_output),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    val resolutions = listOf(null to "Source resolution") +
+                    val resolutions = listOf(null to stringResource(R.string.source_resolution)) +
                         VideoResolution.ALL.map { it to "${it.height}p (${it.width}×${it.height})" }
                     resolutions.forEach { (res, label) ->
                         Row(
@@ -2546,7 +2547,7 @@ private fun ProjectSettingsDialog(
                         }
                     }
                     Text(
-                        "Frame rate",
+                        stringResource(R.string.frame_rate),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -2583,7 +2584,7 @@ private fun ProjectSettingsDialog(
 
                 // Export quality (bitrate scale for MP4/M4A)
                 Text(
-                    "Export quality",
+                    stringResource(R.string.export_quality),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -2599,7 +2600,7 @@ private fun ProjectSettingsDialog(
                             selected = kotlin.math.abs(quality - scale) < 0.001f,
                             onClick = { quality = scale }
                         )
-                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                        Text(qualityLabel(scale, label), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -2609,10 +2610,10 @@ private fun ProjectSettingsDialog(
             Button(onClick = {
                 onApply(name, resolution, frameRate, tempo, quality)
                 onDismiss()
-            }) { Text("Apply") }
+            }) { Text(stringResource(R.string.action_apply)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -2641,7 +2642,7 @@ private fun TrackSettingsSheet(
                 .padding(bottom = 32.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            Text("Track settings", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.track_settings), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = name,
@@ -2652,14 +2653,14 @@ private fun TrackSettingsSheet(
             )
             Spacer(Modifier.height(12.dp))
             SettingSlider(
-                label = "Volume",
+                label = stringResource(R.string.volume),
                 valueText = "${(track.volume * 100).roundToInt()}%",
                 value = track.volume,
                 range = 0f..2f,
                 onCommit = { viewModel.setTrackVolume(track.id, it) }
             )
             SettingSlider(
-                label = "Pan",
+                label = stringResource(R.string.pan),
                 valueText = when {
                     track.pan < -0.5f -> "L ${track.pan}"
                     track.pan > 0.5f -> "R ${track.pan}"
@@ -2681,7 +2682,7 @@ private fun TrackSettingsSheet(
                         checked = track.isMuted,
                         onCheckedChange = { viewModel.toggleTrackMute(track.id) }
                     )
-                    Text("Mute", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.mute), style = MaterialTheme.typography.labelLarge)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(
@@ -2699,14 +2700,14 @@ private fun TrackSettingsSheet(
                 Button(onClick = {
                     viewModel.renameTrack(track.id, name)
                     onDismiss()
-                }) { Text("Apply") }
+                }) { Text(stringResource(R.string.action_apply)) }
                 OutlinedButton(
                     onClick = {
                         viewModel.removeTrack(track.id)
                         onDismiss()
                     }
                 ) {
-                    Text("Delete track", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.delete_track), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -2744,21 +2745,21 @@ private fun ClipSettingsSheet(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                "${formatTimeMs(clip.timelineDurationMs)} • ${selectedClipIds.size} selected",
+                stringResource(R.string.clip_summary, formatTimeMs(clip.timelineDurationMs), selectedClipIds.size),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(12.dp))
 
             SettingSlider(
-                label = "Volume",
+                label = stringResource(R.string.volume),
                 valueText = "${(clip.volume * 100).roundToInt()}%",
                 value = clip.volume,
                 range = 0f..TrackClip.MAX_VOLUME,
                 onCommit = { viewModel.setSelectedClipsVolume(it) }
             )
             SettingSlider(
-                label = "Pitch",
+                label = stringResource(R.string.pitch),
                 valueText = if (clip.pitch == 0f) "0 st" else "${clip.pitch.roundToInt()} st",
                 value = clip.pitch,
                 range = TrackClip.MIN_PITCH..TrackClip.MAX_PITCH,
@@ -2766,21 +2767,21 @@ private fun ClipSettingsSheet(
                 onCommit = { viewModel.setSelectedClipsPitch(it) }
             )
             SettingSlider(
-                label = "Speed",
+                label = stringResource(R.string.speed),
                 valueText = String.format(Locale.US, "%.2fx", clip.speed),
                 value = clip.speed,
                 range = TrackClip.MIN_SPEED..TrackClip.MAX_SPEED,
                 onCommit = { viewModel.setSelectedClipsSpeed(it) }
             )
             SettingSlider(
-                label = "Fade in",
+                label = stringResource(R.string.fade_in),
                 valueText = String.format(Locale.US, "%.1fs", clip.fadeInMs / 1000f),
                 value = clip.fadeInMs.toFloat(),
                 range = 0f..5000f,
                 onCommit = { viewModel.setSelectedClipsFadeIn(it.toLong()) }
             )
             SettingSlider(
-                label = "Fade out",
+                label = stringResource(R.string.fade_out),
                 valueText = String.format(Locale.US, "%.1fs", clip.fadeOutMs / 1000f),
                 value = clip.fadeOutMs.toFloat(),
                 range = 0f..5000f,
@@ -2790,7 +2791,7 @@ private fun ClipSettingsSheet(
             // One-tap effect presets, applied to every selected clip
             Spacer(Modifier.height(12.dp))
             Text(
-                "Presets",
+                stringResource(R.string.presets),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -2802,7 +2803,7 @@ private fun ClipSettingsSheet(
             ) {
                 ClipPreset.AUDIO.forEach { preset ->
                     AssistChip(
-                        text = preset.label,
+                        text = audioPresetLabel(preset),
                         onClick = { viewModel.applyAudioPresetToSelected(preset) }
                     )
                 }
@@ -2814,10 +2815,10 @@ private fun ClipSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(onClick = { viewModel.splitSelectedAtPlayhead() }) {
-                    Text("Split")
+                    Text(stringResource(R.string.action_split))
                 }
                 OutlinedButton(onClick = { viewModel.duplicateSelectedClips() }) {
-                    Text("Duplicate")
+                    Text(stringResource(R.string.action_duplicate))
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -2826,10 +2827,10 @@ private fun ClipSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(onClick = { viewModel.resetSelectedClips() }) {
-                    Text("Reset")
+                    Text(stringResource(R.string.action_reset))
                 }
                 OutlinedButton(onClick = onDelete) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                 }
             }
         }

@@ -1,5 +1,6 @@
 package org.videomator.presentation.screen.editor
 
+import org.videomator.R
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -57,6 +58,10 @@ class EditorViewModel(
     companion object {
         private const val TAG = "EditorViewModel"
     }
+
+    /** Localized string from the app resources (user-facing messages). */
+    private fun str(id: Int, vararg args: Any?): String =
+        appModule.appContext.getString(id, *args)
 
     // Real-time audio engine
     private val mixer: AudioMixerEngine = appModule.audioMixerEngine
@@ -233,14 +238,14 @@ class EditorViewModel(
                 if (loaded == null) {
                     val cause = result.errorOrNull()?.userMessage() ?: "unknown error"
                     Log.e(TAG, "Cannot load project $initialProjectId: $cause")
-                    _uiState.value = EditorUiState.Error("Project not found: $initialProjectId")
+                    _uiState.value = EditorUiState.Error(str(R.string.project_not_found, initialProjectId))
                     return
                 }
                 loaded
             } else {
                 null
             }
-            var p = project ?: Project(name = "Untitled Project")
+            var p = project ?: Project(name = str(R.string.untitled_project))
             // Sanitize: resolve any overlapping clips (e.g. projects edited
             // with older app versions that allowed overlaps).
             p = p.copy(tracks = p.tracks.map { it.withoutOverlaps() })
@@ -260,7 +265,7 @@ class EditorViewModel(
             )
             prepareProjectAsync(p)
         } catch (e: Exception) {
-            _uiState.value = EditorUiState.Error(e.message ?: "Failed to load project")
+            _uiState.value = EditorUiState.Error(e.message ?: str(R.string.failed_load_project))
         }
     }
 
@@ -306,7 +311,7 @@ class EditorViewModel(
         processingJob?.cancel()
         processingJob = null
         _processingState.value = ProcessingState.Idle
-        _messages.value = "Operation cancelled"
+        _messages.value = str(R.string.operation_cancelled)
     }
 
     private fun scheduleAutosave() {
@@ -406,7 +411,7 @@ class EditorViewModel(
      */
     fun saveProjectAs(newName: String, onResult: (String?) -> Unit) {
         val project = currentProject ?: run { onResult(null); return }
-        val name = newName.trim().ifBlank { "${project.name} (copy)" }
+        val name = newName.trim().ifBlank { str(R.string.name_copy, project.name) }
         viewModelScope.launch {
             val result = projectRepository.saveProjectAs(project, name)
             onResult(result.getOrNull())
@@ -419,7 +424,7 @@ class EditorViewModel(
             mixer.stop()
             history.clear()
             refreshHistoryFlags()
-            publish(Project(name = "Untitled Project"), markDirty = false)
+            publish(Project(name = str(R.string.untitled_project)), markDirty = false)
             _selectedTrackId.value = null
             _selectedClipIds.value = emptySet()
             _timelineState.value = TimelineState()
@@ -546,7 +551,7 @@ class EditorViewModel(
         _loopRange.value = when {
             // A loop needs a meaningful span: refuse B at (almost) the origin
             cur == null && pos < 100L -> {
-                _messages.value = "Move the playhead forward to set the loop end (B)"
+                _messages.value = str(R.string.loop_end_hint)
                 null
             }
             cur == null -> 0L to pos
@@ -736,7 +741,7 @@ class EditorViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Audio import failed", e)
                 _processingState.value = ProcessingState.Idle
-                _messages.value = "Import failed: ${e.message}"
+                _messages.value = str(R.string.import_failed, e.message)
             }
         }
     }
@@ -781,7 +786,7 @@ class EditorViewModel(
             // When null, the use case creates a track (unified projects may
             // have all audio tracks removed).
             val placeAt = offsetMs ?: drop?.second?.takeIf { drop.first == targetTrackId }
-            _processingState.value = ProcessingState.Processing(0f, "Importing audio...")
+            _processingState.value = ProcessingState.Processing(0f, str(R.string.importing_audio))
 
             val result = importAudioUseCase.importAudio(
                 project = project,
@@ -822,7 +827,7 @@ class EditorViewModel(
                     publish(updated)
                     prepareProjectAsync(updated)
                 }
-                _messages.value = "Imported \"${newClip?.name ?: "audio"}\""
+                _messages.value = str(R.string.imported_x, newClip?.name ?: "audio")
                 if (placeAt != null) {
                     // The drop point has been consumed by this import.
                     _selectedDropPoint.value = null
@@ -881,7 +886,7 @@ class EditorViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Multi-import failed", e)
                 _processingState.value = ProcessingState.Idle
-                _messages.value = "Import failed: ${e.message}"
+                _messages.value = str(R.string.import_failed, e.message)
             }
         }
     }
@@ -1204,7 +1209,7 @@ class EditorViewModel(
         val toMs = clips.maxOf { it.timelineEndMs }
 
         processingJob = viewModelScope.launch {
-            _processingState.value = ProcessingState.Processing(0f, "Merging clips...")
+            _processingState.value = ProcessingState.Processing(0f, str(R.string.merging_clips))
             try {
                 val rendered = withContext(Dispatchers.Default) {
                     mixer.renderTrackRange(track, fromMs, toMs)
@@ -1235,7 +1240,7 @@ class EditorViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Merge failed", e)
-                _messages.value = "Merge failed: ${e.message}"
+                _messages.value = str(R.string.merge_failed_msg, e.message)
             } finally {
                 _processingState.value = ProcessingState.Idle
             }
@@ -1392,7 +1397,7 @@ class EditorViewModel(
         val dir = File(appModule.appContext.filesDir, "recordings").apply { mkdirs() }
         val file = File(dir, "rec_${UUID.randomUUID()}.wav")
         val started = appModule.micRecorder.start(file)
-        if (!started) _messages.value = "Cannot access the microphone"
+        if (!started) _messages.value = str(R.string.mic_unavailable)
         return started
     }
 
@@ -1402,7 +1407,7 @@ class EditorViewModel(
         // Discard recordings that are too short to be a usable clip
         if (file.length() <= WavHeader.HEADER_BYTES + 200) {
             file.delete()
-            _messages.value = "Recording too short — discarded"
+            _messages.value = str(R.string.recording_too_short)
             return
         }
         viewModelScope.launch {
@@ -1413,7 +1418,7 @@ class EditorViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Add recording failed", e)
                 _processingState.value = ProcessingState.Idle
-                _messages.value = "Could not add recording: ${e.message}"
+                _messages.value = str(R.string.recording_add_failed, e.message)
             }
         }
     }
@@ -1432,7 +1437,7 @@ class EditorViewModel(
         val project = currentProject ?: return
         val drop = _selectedDropPoint.value
         val trackId = drop?.first ?: _selectedTrackId.value ?: project.tracks.firstOrNull()?.id
-        _processingState.value = ProcessingState.Processing(0f, "Adding recording...")
+        _processingState.value = ProcessingState.Processing(0f, str(R.string.adding_recording))
         val result = appModule.recordAudioUseCase.addRecording(
             project, trackId, file, appModule.appContext
         )
@@ -1455,7 +1460,7 @@ class EditorViewModel(
                 publish(updated)
                 prepareProjectAsync(updated)
             }
-            _messages.value = "Recording added"
+            _messages.value = str(R.string.recording_added)
             _selectedDropPoint.value = null
         }.onError { error ->
             _messages.value = error.userMessage()
@@ -1548,7 +1553,7 @@ class EditorViewModel(
                 val missing = project.allAudibleClips
                     .filter { pcmCache.getPlayable(it) == null }
                 if (missing.isNotEmpty()) {
-                    _processingState.value = ProcessingState.Processing(0f, "Preparing playback...")
+                    _processingState.value = ProcessingState.Processing(0f, str(R.string.preparing_playback))
                     pcmCache.prepareProject(missing)
                     _processingState.value = ProcessingState.Idle
                 }
@@ -1566,7 +1571,7 @@ class EditorViewModel(
                 // exception in viewModelScope would)
                 Log.e(TAG, "Playback failed", e)
                 _processingState.value = ProcessingState.Idle
-                _messages.value = "Playback failed: ${e.message}"
+                _messages.value = str(R.string.playback_failed, e.message)
             }
         }
     }
@@ -1596,24 +1601,24 @@ class EditorViewModel(
             return
         }
         if (project.totalDurationMs <= 0) {
-            _messages.value = "Nothing to export"
+            _messages.value = str(R.string.nothing_to_export)
             return
         }
         processingJob = viewModelScope.launch {
             try {
-                _processingState.value = ProcessingState.Processing(0f, "Preparing clips...")
+                _processingState.value = ProcessingState.Processing(0f, str(R.string.preparing_clips))
                 pcmCache.prepareProject(project.allClips)
 
-                _processingState.value = ProcessingState.Processing(0.1f, "Mixing...")
+                _processingState.value = ProcessingState.Processing(0.1f, str(R.string.mixing))
                 val rendered = withContext(Dispatchers.Default) {
                     mixer.renderOffline(project) { p ->
                         _processingState.value =
-                            ProcessingState.Processing(0.1f + p * 0.7f, "Mixing...")
+                            ProcessingState.Processing(0.1f + p * 0.7f, str(R.string.mixing))
                     }
                 }
 
                 _processingState.value =
-                    ProcessingState.Processing(0.9f, "Encoding ${format.uppercase()}...")
+                    ProcessingState.Processing(0.9f, str(R.string.encoding_x, format.uppercase()))
                 val resolver = appModule.appContext.contentResolver
                 withContext(Dispatchers.IO) {
                     resolver.openOutputStream(uri)?.use { os ->
@@ -1638,7 +1643,7 @@ class EditorViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Export failed", e)
                 _processingState.value = ProcessingState.Idle
-                _messages.value = "Export failed: ${e.message}"
+                _messages.value = str(R.string.export_failed_msg, e.message)
             }
         }
     }
@@ -1807,7 +1812,7 @@ class EditorViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Video import failed", e)
                 _processingState.value = ProcessingState.Idle
-                _messages.value = "Import failed: ${e.message}"
+                _messages.value = str(R.string.import_failed, e.message)
             }
         }
     }
@@ -1837,7 +1842,7 @@ class EditorViewModel(
                     ?: project.videoTracks.firstOrNull()?.id
             }
             val placeAt = offsetMs ?: drop?.second?.takeIf { drop.first == targetTrackId }
-            _processingState.value = ProcessingState.Processing(0f, "Importing video...")
+            _processingState.value = ProcessingState.Processing(0f, str(R.string.importing_video))
 
             val result = importVideoUseCase.importVideo(
                 project = project,
@@ -1891,7 +1896,7 @@ class EditorViewModel(
                     publish(updated)
                     prepareProjectAsync(updated)
                 }
-                _messages.value = "Imported \"${newClip?.name ?: "video"}\""
+                _messages.value = str(R.string.imported_x, newClip?.name ?: "video")
                 if (placeAt != null) {
                     _selectedVideoDropPoint.value = null
                 }
@@ -1920,7 +1925,7 @@ class EditorViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Image import failed", e)
                 _processingState.value = ProcessingState.Idle
-                _messages.value = "Import failed: ${e.message}"
+                _messages.value = str(R.string.import_failed, e.message)
             }
         }
     }
@@ -1934,7 +1939,7 @@ class EditorViewModel(
     ) {
         val project = currentProject ?: return
         if (project.baseVideoTrack == null) {
-            _messages.value = "Import a video first: image overlays (PiP) need a base video"
+            _messages.value = str(R.string.need_base_video)
             return
         }
         val drop = _selectedVideoDropPoint.value
@@ -1956,7 +1961,7 @@ class EditorViewModel(
             targetTrackId = newTrack.id
         }
         val placeAt = offsetMs ?: drop?.second?.takeIf { drop.first == targetTrackId }
-        _processingState.value = ProcessingState.Processing(0f, "Importing image...")
+        _processingState.value = ProcessingState.Processing(0f, str(R.string.importing_image))
 
         val result = importVideoUseCase.importImage(
             project = workingProject,
@@ -1995,7 +2000,7 @@ class EditorViewModel(
                 publish(updated)
                 prepareProjectAsync(updated)
             }
-            _messages.value = "Imported \"${newClip?.name ?: "image"}\""
+            _messages.value = str(R.string.imported_x, newClip?.name ?: "image")
             if (placeAt != null) {
                 _selectedVideoDropPoint.value = null
             }
@@ -2119,7 +2124,7 @@ class EditorViewModel(
         val clip = project.findVideoClip(clipId)?.second
         val target = project.findVideoTrack(toTrackId)
         if (clip?.isImage == true && target?.isOverlay != true) {
-            _messages.value = "Images can only stay on PiP overlay tracks"
+            _messages.value = str(R.string.images_only_overlay)
             return
         }
         publish(project.moveVideoClipLinked(fromTrackId, toTrackId, clipId, newOffsetMs))
@@ -2393,7 +2398,7 @@ class EditorViewModel(
         val toMs = clips.maxOf { it.timelineEndMs }
 
         processingJob = viewModelScope.launch {
-            _processingState.value = ProcessingState.Processing(0f, "Merging video clips...")
+            _processingState.value = ProcessingState.Processing(0f, str(R.string.merging_video_clips))
             try {
                 // Build a temporary project covering the selected range and
                 // render it with the video pipeline (transforms included).
@@ -2415,12 +2420,12 @@ class EditorViewModel(
                 val result = withContext(Dispatchers.IO) {
                     appModule.exportVideoUseCase.exportProject(tempProject, outFile.absolutePath) { p ->
                         _processingState.value =
-                            ProcessingState.Processing(p * 0.9f, "Merging video clips...")
+                            ProcessingState.Processing(p * 0.9f, str(R.string.merging_video_clips))
                     }
                 }
                 val mergedPath = result.getOrNull()
                 if (mergedPath == null) {
-                    _messages.value = result.errorOrNull()?.userMessage() ?: "Merge failed"
+                    _messages.value = result.errorOrNull()?.userMessage() ?: str(R.string.merge_failed)
                     return@launch
                 }
                 val info = withContext(Dispatchers.IO) {
@@ -2455,7 +2460,7 @@ class EditorViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Video merge failed", e)
                 _processingState.value = ProcessingState.Idle
-                _messages.value = "Merge failed: ${e.message}"
+                _messages.value = str(R.string.merge_failed_msg, e.message)
             }
         }
     }
@@ -2648,13 +2653,13 @@ class EditorViewModel(
     fun exportVideo(uri: Uri) {
         val project = currentProject ?: return
         if (project.allVideoClips.isEmpty()) {
-            _messages.value = "Nothing to export"
+            _messages.value = str(R.string.nothing_to_export)
             return
         }
         processingJob = viewModelScope.launch {
             try {
                 Log.d(TAG, "exportVideo: start, setting processing state")
-                _processingState.value = ProcessingState.Processing(0f, "Rendering video...")
+                _processingState.value = ProcessingState.Processing(0f, str(R.string.rendering_video))
                 Log.d(TAG, "exportVideo: processing state set: ${_processingState.value}")
                 val tempOut = File(
                     File(appModule.appContext.cacheDir, "renders").apply { mkdirs() },
@@ -2663,16 +2668,16 @@ class EditorViewModel(
                 val result = withContext(Dispatchers.IO) {
                     appModule.exportVideoUseCase.exportProject(project, tempOut.absolutePath) { p ->
                         _processingState.value =
-                            ProcessingState.Processing(p, "Rendering video...")
+                            ProcessingState.Processing(p, str(R.string.rendering_video))
                     }
                 }
                 val path = result.getOrNull()
                 if (path == null) {
-                    _messages.value = result.errorOrNull()?.userMessage() ?: "Export failed"
+                    _messages.value = result.errorOrNull()?.userMessage() ?: str(R.string.export_failed)
                     return@launch
                 }
 
-                _processingState.value = ProcessingState.Processing(0.98f, "Saving...")
+                _processingState.value = ProcessingState.Processing(0.98f, str(R.string.saving))
                 withContext(Dispatchers.IO) {
                     appModule.appContext.contentResolver.openOutputStream(uri)?.use { os ->
                         File(path).inputStream().use { input -> input.copyTo(os) }
@@ -2687,7 +2692,7 @@ class EditorViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Video export failed", e)
                 _processingState.value = ProcessingState.Idle
-                _messages.value = "Export failed: ${e.message}"
+                _messages.value = str(R.string.export_failed_msg, e.message)
             }
         }
     }

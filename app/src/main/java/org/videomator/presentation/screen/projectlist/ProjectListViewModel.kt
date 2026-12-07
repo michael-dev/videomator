@@ -1,5 +1,6 @@
 package org.videomator.presentation.screen.projectlist
 
+import org.videomator.R
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -185,7 +186,7 @@ class ProjectListViewModel(
                     loadResult.errorOrNull()
                         ?: MediaError.Unknown(Exception("Project not found"))
                 )
-            val copy = project.copyWithName("${projectInfo.name} copy")
+            val copy = project.copyWithName(AppModule.appContext.getString(R.string.duplicate_name, projectInfo.name))
             val saveResult = projectRepository.saveProject(copy)
             if (saveResult.isSuccess) {
                 loadProjects()

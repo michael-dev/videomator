@@ -1,5 +1,7 @@
 package org.videomator.presentation.screen.projectlist
 
+import androidx.compose.ui.res.stringResource
+import org.videomator.R
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.Toast
@@ -140,12 +142,12 @@ fun ProjectListScreen(
                 actions = {
                     if (selectedIds.isNotEmpty()) {
                         IconButton(onClick = { selectedIds = emptySet() }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear selection")
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.clear_selection))
                         }
                         IconButton(onClick = { showDeleteSelectedDialog = true }) {
                             Icon(
                                 Icons.Filled.Delete,
-                                contentDescription = "Delete selected projects",
+                                contentDescription = stringResource(R.string.delete_selected_projects),
                                 tint = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -153,7 +155,7 @@ fun ProjectListScreen(
                     IconButton(onClick = onSettingsClick) {
                         Icon(
                             Icons.Filled.Settings,
-                            contentDescription = "Settings"
+                            contentDescription = stringResource(R.string.settings)
                         )
                     }
                 },
@@ -170,7 +172,7 @@ fun ProjectListScreen(
             ) {
                 Icon(
                     Icons.Filled.Add,
-                    contentDescription = "New Project"
+                    contentDescription = stringResource(R.string.new_project)
                 )
             }
         },
@@ -223,7 +225,7 @@ fun ProjectListScreen(
                                     onValueChange = { searchQuery = it },
                                     placeholder = {
                                         Text(
-                                            "Search projects",
+                                            stringResource(R.string.search_projects),
                                             style = MaterialTheme.typography.bodyMedium
                                         )
                                     },
@@ -257,9 +259,9 @@ fun ProjectListScreen(
                                     Icon(
                                         if (sortByName) Icons.Filled.SortByAlpha else Icons.Filled.Sort,
                                         contentDescription = if (sortByName) {
-                                            "Sort by date"
+                                            stringResource(R.string.sort_by_date)
                                         } else {
-                                            "Sort by name"
+                                            stringResource(R.string.sort_by_name)
                                         }
                                     )
                                 }
@@ -270,7 +272,7 @@ fun ProjectListScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        "No projects match \"$searchQuery\"",
+                                        stringResource(R.string.no_projects_match, searchQuery),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                                     )
@@ -312,7 +314,7 @@ fun ProjectListScreen(
                                                     Toast.makeText(
                                                         context,
                                                         result.errorOrNull()?.userMessage()
-                                                            ?: "Failed to duplicate project",
+                                                            ?: context.getString(R.string.failed_duplicate_project),
                                                         Toast.LENGTH_LONG,
                                                     ).show()
                                                 }
@@ -339,8 +341,8 @@ fun ProjectListScreen(
     projectToDelete?.let { project ->
         AlertDialog(
             onDismissRequest = { projectToDelete = null },
-            title = { Text("Delete Project") },
-            text = { Text("Are you sure you want to delete \"${project.name}\"? This action cannot be undone.") },
+            title = { Text(stringResource(R.string.delete_project_title)) },
+            text = { Text(stringResource(R.string.confirm_delete_project, project.name)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -351,7 +353,7 @@ fun ProjectListScreen(
                                 Toast.makeText(
                                     context,
                                     result.errorOrNull()?.userMessage()
-                                        ?: "Failed to delete project",
+                                        ?: context.getString(R.string.failed_delete_project),
                                     Toast.LENGTH_LONG,
                                 ).show()
                             }
@@ -362,12 +364,12 @@ fun ProjectListScreen(
                         contentColor = MaterialTheme.colorScheme.onError
                     )
                 ) {
-                    Text("Delete")
+                    Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
                 Button(onClick = { projectToDelete = null }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -381,14 +383,12 @@ fun ProjectListScreen(
             onDismissRequest = { showDeleteSelectedDialog = false },
             title = {
                 Text(
-                    if (targets.size == 1) "Delete Project" else "Delete ${targets.size} Projects"
+                    if (targets.size == 1) stringResource(R.string.delete_project_title) else stringResource(R.string.delete_n_projects, targets.size)
                 )
             },
             text = {
                 Text(
-                    "Are you sure you want to delete ${targets.size} project" +
-                        (if (targets.size == 1) "" else "s") +
-                        "? This action cannot be undone."
+                    stringResource(R.string.confirm_delete_n_projects, targets.size)
                 )
             },
             confirmButton = {
@@ -403,7 +403,7 @@ fun ProjectListScreen(
                                 Toast.makeText(
                                     context,
                                     result.errorOrNull()?.userMessage()
-                                        ?: "Failed to delete projects",
+                                        ?: context.getString(R.string.failed_delete_projects),
                                     Toast.LENGTH_LONG,
                                 ).show()
                             }
@@ -414,12 +414,12 @@ fun ProjectListScreen(
                         contentColor = MaterialTheme.colorScheme.onError
                     )
                 ) {
-                    Text("Delete")
+                    Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
                 Button(onClick = { showDeleteSelectedDialog = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -429,10 +429,10 @@ fun ProjectListScreen(
     projectToRename?.let { project ->
         AlertDialog(
             onDismissRequest = { projectToRename = null },
-            title = { Text("Rename Project") },
+            title = { Text(stringResource(R.string.rename_project)) },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text("Enter the new name:")
+                    Text(stringResource(R.string.enter_new_name))
                     Spacer(modifier = Modifier.height(8.dp))
                     BasicTextField(
                         value = renameText,
@@ -457,7 +457,7 @@ fun ProjectListScreen(
                                     Toast.makeText(
                                         context,
                                         result.errorOrNull()?.userMessage()
-                                            ?: "Failed to rename project",
+                                            ?: context.getString(R.string.failed_rename_project),
                                         Toast.LENGTH_LONG,
                                     ).show()
                                 }
@@ -465,12 +465,12 @@ fun ProjectListScreen(
                         }
                     }
                 ) {
-                    Text("Rename")
+                    Text(stringResource(R.string.action_rename))
                 }
             },
             dismissButton = {
                 Button(onClick = { projectToRename = null }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -480,15 +480,15 @@ fun ProjectListScreen(
     if (showNewProjectDialog) {
         AlertDialog(
             onDismissRequest = { showNewProjectDialog = false },
-            title = { Text("New Project") },
+            title = { Text(stringResource(R.string.new_project)) },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Text("Audio and video clips can be mixed freely in the same project.")
+                    Text(stringResource(R.string.new_project_hint))
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Enter project name:")
+                    Text(stringResource(R.string.enter_project_name))
                     BasicTextField(
                         value = newProjectName,
                         onValueChange = { value: String -> newProjectName = value },
@@ -514,7 +514,7 @@ fun ProjectListScreen(
                         val projectName = if (newProjectName.isNotBlank()) {
                             newProjectName
                         } else {
-                            "Untitled Project"
+                            context.getString(R.string.untitled_project)
                         }
 
                         // Create new project and navigate to editor with its ID
@@ -528,17 +528,17 @@ fun ProjectListScreen(
                                 onProjectCreated(result.getOrThrow().id)
                             } else {
                                 createError = result.errorOrNull()?.userMessage()
-                                    ?: "Failed to create project"
+                                    ?: context.getString(R.string.failed_create_project)
                             }
                         }
                     }
                 ) {
-                    Text(if (creating) "Creating..." else "Create")
+                    Text(if (creating) stringResource(R.string.creating) else stringResource(R.string.action_create))
                 }
             },
             dismissButton = {
                 Button(onClick = { showNewProjectDialog = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -601,13 +601,13 @@ private fun EmptyProjectsView(
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            "No projects yet",
+            stringResource(R.string.no_projects_yet),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            "Tap the + button to create your first project",
+            stringResource(R.string.create_first_project),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
         )
@@ -628,13 +628,13 @@ private fun ErrorView(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            "Error: $message",
+            stringResource(R.string.error_with_message, message),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.error
         )
         Spacer(modifier = Modifier.height(16.dp))
         androidx.compose.material3.Button(onClick = onRetry) {
-            Text("Retry")
+            Text(stringResource(R.string.action_retry))
         }
     }
 }
@@ -786,7 +786,7 @@ private fun ProjectCard(
                         Text(
                             // Content first (clips), then structure (layers);
                             // clipCount excludes linked A/V shadows
-                            text = "$clipCount clips · $trackCount layers",
+                            text = stringResource(R.string.clips_layers, clipCount, trackCount),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )
@@ -800,7 +800,7 @@ private fun ProjectCard(
                     if (isSelected) {
                         Icon(
                             Icons.Filled.CheckCircle,
-                            contentDescription = "Selected",
+                            contentDescription = stringResource(R.string.selected),
                             modifier = Modifier
                                 .size(40.dp)
                                 .padding(8.dp),
@@ -813,7 +813,7 @@ private fun ProjectCard(
                     ) {
                         Icon(
                             Icons.Filled.MoreVert,
-                            contentDescription = "Project actions"
+                            contentDescription = stringResource(R.string.project_actions)
                         )
                     }
                     DropdownMenu(
@@ -821,16 +821,16 @@ private fun ProjectCard(
                         onDismissRequest = { menuExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Rename") },
+                            text = { Text(stringResource(R.string.action_rename)) },
                             onClick = { menuExpanded = false; onRenameClick() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Duplicate") },
+                            text = { Text(stringResource(R.string.action_duplicate)) },
                             onClick = { menuExpanded = false; onDuplicateClick() }
                         )
                         DropdownMenuItem(
                             text = {
-                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                                Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                             },
                             onClick = { menuExpanded = false; onDeleteClick() }
                         )
@@ -860,7 +860,7 @@ private fun ProjectCard(
                 // Status indicator
                 if (project.modifiedAt.after(project.createdAt)) {
                     Text(
-                        text = "Modified",
+                        text = stringResource(R.string.modified),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
