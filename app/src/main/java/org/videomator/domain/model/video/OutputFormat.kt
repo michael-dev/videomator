@@ -139,6 +139,17 @@ val Project.effectiveAspectRatio: AspectRatio
  */
 fun Project.outputResolution(): VideoResolution {
     val first = baseVideoTrack?.clips?.firstOrNull()
+    // Photo-led project (slideshow) in AUTO: 16:9 / 9:16 in the photo's
+    // orientation instead of the photo's own (often 4:3) shape.
+    if (first?.isImage == true && effectiveAspectRatio == AspectRatio.AUTO) {
+        val portrait = first.displayWidth > 0 && first.displayHeight > first.displayWidth
+        return OutputSize.compute(
+            if (portrait) AspectRatio.PORTRAIT_9_16 else AspectRatio.LANDSCAPE_16_9,
+            OutputSize.shortEdgeOf(resolution),
+            0,
+            0,
+        )
+    }
     return OutputSize.compute(
         effectiveAspectRatio,
         OutputSize.shortEdgeOf(resolution),

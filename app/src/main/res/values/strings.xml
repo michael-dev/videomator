@@ -338,4 +338,7 @@
     <string name="aspect_square">Square 1:1</string>
     <string name="aspect_output_size">Video size: %1$d × %2$d pixels</string>
     <string name="aspect_bars_hint">Clips with a different shape get black bars.</string>
+    <!-- Photo slideshow (photos on the base video track) -->
+    <string name="slideshow_zoom_off">Zoom effect: off</string>
+    <string name="slideshow_zoom_on">Zoom effect: on</string>
 </resources>

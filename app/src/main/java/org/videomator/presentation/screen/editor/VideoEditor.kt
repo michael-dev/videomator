@@ -240,6 +240,9 @@ fun VideoPreview(
                 )
             }
 
+            // Photo on the base track (slideshow) covers the idle player
+            BaseImagePreviewLayer(previewState, viewModel, containerW, containerH)
+
             // PiP overlays active at the playhead, composited over the base
             // frame in track order (later tracks on top), positioned like in
             // the export: width = overlayScale * container width, aspect from
@@ -1467,6 +1470,16 @@ fun VideoClipSettingsSheet(
                 }
                 OutlinedButton(onClick = { viewModel.toggleSelectedVideoClipsFlipVertical() }) {
                     Text(if (clip.flipVertical) stringResource(R.string.flip_v_on) else stringResource(R.string.flip_v))
+                }
+            }
+            // Slow zoom for photos on the base track (slideshow)
+            if (clip.isImage && !isOverlay) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { viewModel.toggleSelectedVideoClipsKenBurns() }) {
+                    Text(
+                        if (clip.kenBurns) stringResource(R.string.slideshow_zoom_on)
+                        else stringResource(R.string.slideshow_zoom_off)
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))

@@ -69,6 +69,9 @@ class MediaCodecVideoProcessor(
         private const val RENDER_DIR = "renders"
     }
 
+    /** Photo clips on the base track (slideshow), cached per photo. */
+    private val slideshowFrames = SlideshowFrames()
+
     // ==================================================================
     // Project rendering
     // ==================================================================
@@ -340,6 +343,12 @@ class MediaCodecVideoProcessor(
         outW: Int,
         outH: Int,
     ): YuvFrame? {
+        if (clip.isImage) {
+            // Photo (slideshow): fitted with black bars, optional slow zoom
+            return slideshowFrames.baseImageFrame(clip, tMs, outW, outH) {
+                rawFrameAt(clip, readers, imageFrames, tMs)
+            }
+        }
         val raw = rawFrameAt(clip, readers, imageFrames, tMs) ?: return null
         val totalRotation = clip.totalRotation
         val fadeGain = clip.fadeGainAt(tMs - clip.offsetMs, clip.timelineDurationMs)

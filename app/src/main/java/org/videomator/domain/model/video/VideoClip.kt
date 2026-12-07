@@ -186,6 +186,8 @@ data class VideoClip(
     val sourceRotation: Int = 0,
     val hasAudio: Boolean = false,
     val isImage: Boolean = false,
+    /** Slow zoom over the clip duration (photos on the base track, slideshow). */
+    var kenBurns: Boolean = false,
     var thumbnailPath: String? = null,
     var isSelected: Boolean = false,
     var color: Long? = null,
