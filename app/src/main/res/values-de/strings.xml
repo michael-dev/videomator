@@ -300,4 +300,11 @@
         <item quantity="one">%1$d Spur</item>
         <item quantity="other">%1$d Spuren</item>
     </plurals>
+
+    <!-- Feature: Export in die Galerie + Teilen -->
+    <string name="action_share">Teilen</string>
+    <string name="share_export_title">Video teilen</string>
+    <string name="export_mp4_to_gallery">Video in der Galerie speichern (MP4)</string>
+    <string name="export_mp4_save_as">MP4 speichern unter …</string>
+    <string name="export_saved_to_gallery">Dein Video ist jetzt in der Galerie (Ordner Movies/VideomatorNG).</string>
 </resources>

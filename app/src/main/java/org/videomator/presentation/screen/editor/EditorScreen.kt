@@ -7,7 +7,6 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -308,12 +307,35 @@ fun EditorScreen(
         if (uri != null) viewModel.exportProject(uri, "mp4")
     }
 
+    // Gallery export (Movies/VideomatorNG). Android 7–9 needs the storage
+    // permission; if it is denied, fall back to "Save as…".
+    val galleryPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.exportVideoToGallery()
+        else exportMp4Picker.launch(exportFileName("mp4"))
+    }
+
+    fun exportToGallery() {
+        val needsPermission = org.videomator.data.file.GalleryExporter.needsLegacyWritePermission &&
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsPermission) {
+            galleryPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            viewModel.exportVideoToGallery()
+        }
+    }
+
     // React to one-shot UI states
     LaunchedEffect(uiState) {
         when (val s = uiState) {
             is EditorUiState.Error -> errorMessage = s.message
             is EditorUiState.ExportSuccess -> {
-                infoMessage = context.getString(R.string.export_completed)
+                infoMessage = context.getString(
+                    if (s.inGallery) R.string.export_saved_to_gallery else R.string.export_completed
+                )
                 exportedUri = runCatching { Uri.parse(s.filePath) }.getOrNull()
             }
             else -> {}
@@ -358,40 +380,25 @@ fun EditorScreen(
             title = { Text(stringResource(R.string.title_done)) },
             text = { Text(msg) },
             confirmButton = {
-                Button(onClick = { infoMessage = null; exportedUri = null }) { Text(stringResource(R.string.ok)) }
+                TextButton(onClick = { infoMessage = null; exportedUri = null }) { Text(stringResource(R.string.ok)) }
             },
             dismissButton = if (exportedUri != null) {
                 {
-                    Button(onClick = {
-                        val uri = exportedUri
-                        infoMessage = null
-                        exportedUri = null
-                        if (uri != null) {
-                            val name = runCatching {
-                                context.contentResolver.query(
-                                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
-                                )?.use { c ->
-                                    if (c.moveToFirst()) c.getString(0) else null
-                                }
-                            }.getOrNull()
-                            val ext = name?.substringAfterLast('.', "")?.lowercase()
-                                ?: uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase()
-                                ?: ""
-                            val mime = when (ext) {
-                                "wav" -> "audio/x-wav"
-                                "m4a" -> "audio/mp4"
-                                "mp4" -> "video/mp4"
-                                else -> "*/*"
-                            }
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(uri, mime)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(intent, context.getString(R.string.open_with)))
-                            }
-                        }
-                    }) { Text(stringResource(R.string.action_open)) }
+                    Row {
+                        OutlinedButton(onClick = {
+                            val uri = exportedUri
+                            infoMessage = null
+                            exportedUri = null
+                            if (uri != null) ExportActions.open(context, uri)
+                        }) { Text(stringResource(R.string.action_open)) }
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = {
+                            val uri = exportedUri
+                            infoMessage = null
+                            exportedUri = null
+                            if (uri != null) ExportActions.share(context, uri)
+                        }) { Text(stringResource(R.string.action_share)) }
+                    }
                 }
             } else null
         )
@@ -507,8 +514,13 @@ fun EditorScreen(
                     if (hasVideo) {
                         Button(onClick = {
                             showExportDialog = false
+                            exportToGallery()
+                        }) { Text(stringResource(R.string.export_mp4_to_gallery)) }
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(onClick = {
+                            showExportDialog = false
                             exportMp4Picker.launch(exportFileName("mp4"))
-                        }) { Text("MP4 (H.264 + AAC)") }
+                        }) { Text(stringResource(R.string.export_mp4_save_as)) }
                         Spacer(Modifier.height(4.dp))
                     }
                     if (hasAudio) {
