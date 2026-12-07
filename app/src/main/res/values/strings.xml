@@ -307,4 +307,27 @@
     <string name="export_mp4_to_gallery">Save video to gallery (MP4)</string>
     <string name="export_mp4_save_as">Save MP4 as…</string>
     <string name="export_saved_to_gallery">Your video is in the gallery (folder Movies/VideomatorNG).</string>
+    <!-- Simple mode & first-start introduction (feature/simple-mode) -->
+    <string name="simple_mode_section">Ease of use</string>
+    <string name="simple_mode">Simple mode</string>
+    <string name="simple_mode_sub">Hides professional tools (metronome, A-B loop, pitch, frame rate, export quality, markers …)</string>
+    <string name="show_intro">Show introduction</string>
+    <string name="show_intro_sub">Shows the short introduction from the first start again</string>
+    <string name="onboarding_progress">Page %1$d of %2$d</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_start">Let\'s go!</string>
+    <string name="onboarding_welcome_title">Welcome to VideomatorNG</string>
+    <string name="onboarding_welcome_text">Edit your own videos right on your phone – no internet, no account needed.</string>
+    <string name="onboarding_import_title">Add videos and photos</string>
+    <string name="onboarding_import_text">Create a new project and tap + at the top. Pick videos, photos or music from your phone.</string>
+    <string name="onboarding_cut_title">Cut</string>
+    <string name="onboarding_cut_text">Tap a clip, move the playhead to the right spot and tap the scissors. Drag the clip edges to make it shorter. Made a mistake? Tap Undo.</string>
+    <string name="onboarding_audio_title">Music and voice</string>
+    <string name="onboarding_audio_text">Add music on an audio track or record your voice with the microphone button. Tap a clip to change its volume.</string>
+    <string name="onboarding_export_title">Done? Export!</string>
+    <string name="onboarding_export_text">Tap the export button at the top to save your video as an MP4 file. Then you can show it or hand it in.</string>
+    <string name="cd_video_project">Video project</string>
+    <string name="cd_audio_project">Audio project</string>
 </resources>

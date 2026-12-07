@@ -76,6 +76,7 @@ class SettingsViewModel(
                     autosaveEnabled = appSettingsRepository.getAutosaveEnabled(),
                     snapToGridDefault = appSettingsRepository.getSnapToGridDefault(),
                     waveformsEnabled = appSettingsRepository.getWaveformsEnabled(),
+                    simpleModeEnabled = appSettingsRepository.getSimpleModeEnabled(),
                     projectsDirectory = projectsDirectory,
                 )
                 emit(settings)
@@ -147,6 +148,17 @@ class SettingsViewModel(
     fun setWaveformsEnabled(enabled: Boolean) {
         appSettingsRepository.setWaveformsEnabled(enabled)
         emit(currentSettings.copy(waveformsEnabled = enabled))
+    }
+
+    /** Enables/disables the simple (school-friendly) editor mode. */
+    fun setSimpleModeEnabled(enabled: Boolean) {
+        appSettingsRepository.setSimpleModeEnabled(enabled)
+        emit(currentSettings.copy(simpleModeEnabled = enabled))
+    }
+
+    /** Shows the first-start introduction again (picked up by MainActivity). */
+    fun showOnboardingAgain() {
+        appSettingsRepository.setOnboardingShown(false)
     }
 
     /**
@@ -237,5 +249,6 @@ data class SettingsState(
     val autosaveEnabled: Boolean = true,
     val snapToGridDefault: Boolean = true,
     val waveformsEnabled: Boolean = true,
+    val simpleModeEnabled: Boolean = true,
     val projectsDirectory: String? = null,
 )
