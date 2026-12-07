@@ -300,4 +300,11 @@
         <item quantity="one">%1$d track</item>
         <item quantity="other">%1$d tracks</item>
     </plurals>
+
+    <!-- Feature: export to gallery + share -->
+    <string name="action_share">Share</string>
+    <string name="share_export_title">Share video</string>
+    <string name="export_mp4_to_gallery">Save video to gallery (MP4)</string>
+    <string name="export_mp4_save_as">Save MP4 as…</string>
+    <string name="export_saved_to_gallery">Your video is in the gallery (folder Movies/VideomatorNG).</string>
 </resources>

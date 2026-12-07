@@ -2650,7 +2650,13 @@ class EditorViewModel(
      * Renders the whole video project (video tracks composited + audio
      * mixed) to an MP4 file and copies it to the destination SAF URI.
      */
-    fun exportVideo(uri: Uri) {
+    fun exportVideo(uri: Uri) = exportVideoTo(uri)
+
+    /** Renders the project to MP4 and saves it straight into the gallery (Movies/VideomatorNG). */
+    fun exportVideoToGallery() = exportVideoTo(null)
+
+    /** [uri] = SAF destination, or null to save into the gallery. */
+    private fun exportVideoTo(uri: Uri?) {
         val project = currentProject ?: return
         if (project.allVideoClips.isEmpty()) {
             _messages.value = str(R.string.nothing_to_export)
@@ -2678,15 +2684,27 @@ class EditorViewModel(
                 }
 
                 _processingState.value = ProcessingState.Processing(0.98f, str(R.string.saving))
-                withContext(Dispatchers.IO) {
-                    appModule.appContext.contentResolver.openOutputStream(uri)?.use { os ->
-                        File(path).inputStream().use { input -> input.copyTo(os) }
-                    } ?: throw IllegalStateException("Cannot open output stream")
+                val savedUri = withContext(Dispatchers.IO) {
+                    try {
+                        if (uri == null) {
+                            org.videomator.data.file.GalleryExporter.saveVideo(
+                                appModule.appContext,
+                                File(path),
+                                org.videomator.data.file.ExportNaming.fileName(project.name, "mp4"),
+                            )
+                        } else {
+                            appModule.appContext.contentResolver.openOutputStream(uri)?.use { os ->
+                                File(path).inputStream().use { input -> input.copyTo(os) }
+                            } ?: throw IllegalStateException("Cannot open output stream")
+                            uri
+                        }
+                    } finally {
+                        File(path).delete()
+                    }
                 }
-                File(path).delete()
 
                 _processingState.value = ProcessingState.Idle
-                _uiState.value = EditorUiState.ExportSuccess(uri.toString())
+                _uiState.value = EditorUiState.ExportSuccess(savedUri.toString(), inGallery = uri == null)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2785,5 +2803,5 @@ sealed class EditorUiState {
     data class Error(val message: String) : EditorUiState()
 
     /** Export completed successfully. */
-    data class ExportSuccess(val filePath: String) : EditorUiState()
+    data class ExportSuccess(val filePath: String, val inGallery: Boolean = false) : EditorUiState()
 }
