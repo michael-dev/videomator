@@ -1682,6 +1682,7 @@ class EditorViewModel(
                 isPlaying = playing,
                 clipId = clip.id,
                 rotation = clip.totalRotation,
+                userRotation = clip.normalizedRotation,
                 flipHorizontal = clip.flipHorizontal,
                 flipVertical = clip.flipVertical,
                 displayWidth = clip.displayWidth,
@@ -1729,6 +1730,7 @@ class EditorViewModel(
                     )).coerceIn(0f, 1f),
                     flipHorizontal = clip.flipHorizontal,
                     flipVertical = clip.flipVertical,
+                    userRotation = clip.normalizedRotation,
                     displayWidth = clip.displayWidth,
                     displayHeight = clip.displayHeight,
                 )
@@ -2719,6 +2721,11 @@ data class VideoPreviewState(
     val clipId: String?,
     /** Total rotation to display the clip upright (source metadata + user). */
     val rotation: Int = 0,
+    /**
+     * User rotation only (0/90/180/270). The preview player already renders
+     * the source rotation metadata itself, so the preview applies just this.
+     */
+    val userRotation: Int = 0,
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
     /** Display (post-rotation) dimensions of the clip, for the preview aspect. */
@@ -2753,6 +2760,8 @@ data class OverlayPreviewState(
     val opacity: Float,
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
+    /** User rotation only (0/90/180/270); source metadata is applied by the player. */
+    val userRotation: Int = 0,
     /** Display (post-rotation) dimensions of the overlay source, for its aspect. */
     val displayWidth: Int = 0,
     val displayHeight: Int = 0,
