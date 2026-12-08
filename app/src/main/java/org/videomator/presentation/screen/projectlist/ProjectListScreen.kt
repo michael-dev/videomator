@@ -140,7 +140,7 @@ fun ProjectListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Videomator", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("VideomatorNG", style = MaterialTheme.typography.titleLarge) },
                 actions = {
                     if (selectedIds.isNotEmpty()) {
                         IconButton(onClick = { selectedIds = emptySet() }) {
@@ -719,7 +719,9 @@ private fun ProjectCard(
                     ) {
                         Icon(
                             if (project.hasVideo) Icons.Filled.Videocam else Icons.Filled.GraphicEq,
-                            contentDescription = null,
+                            contentDescription = stringResource(
+                                if (project.hasVideo) R.string.cd_video_project else R.string.cd_audio_project
+                            ),
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }

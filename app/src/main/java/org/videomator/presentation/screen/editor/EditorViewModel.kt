@@ -14,6 +14,8 @@ import org.videomator.data.engine.playback.AudioMixerEngine
 import org.videomator.data.engine.playback.M4aEncoder
 import org.videomator.data.engine.playback.WavEncoder
 import org.videomator.data.engine.playback.WavHeader
+import org.videomator.data.engine.video.TextOverlayCompositor
+import org.videomator.data.engine.video.TextOverlayRenderer
 import org.videomator.data.engine.video.VideoPreviewPlayer
 import org.videomator.domain.model.audio.ClipPreset
 import org.videomator.domain.model.audio.Project
@@ -24,10 +26,15 @@ import org.videomator.domain.model.state.ProcessingState
 import org.videomator.domain.model.state.ProjectHistory
 import org.videomator.domain.model.state.TimelineMarker
 import org.videomator.domain.model.state.TimelineState
+import org.videomator.domain.model.video.AspectRatio
+import org.videomator.domain.model.video.Slideshow
+import org.videomator.domain.model.video.TextOverlay
 import org.videomator.domain.model.video.VideoClip
 import org.videomator.domain.model.video.VideoPreset
 import org.videomator.domain.model.video.VideoResolution
 import org.videomator.domain.model.video.VideoTrack
+import org.videomator.domain.model.video.outputResolution
+import org.videomator.domain.model.video.VideoTransition
 import org.videomator.domain.repository.ProjectRepository
 import org.videomator.domain.usecase.project.ImportAudioUseCase
 import org.videomator.domain.usecase.video.ImportVideoUseCase
@@ -485,11 +492,13 @@ class EditorViewModel(
         frameRate: Int,
         tempo: Float,
         qualityScale: Float,
+        aspectRatio: AspectRatio? = currentProject?.aspectRatio,
     ) {
         val project = currentProject ?: return
         val updated = project.copy(
             name = name.trim().ifEmpty { project.name },
             resolution = resolution,
+            aspectRatio = aspectRatio?.takeIf { it != AspectRatio.AUTO },
             frameRate = frameRate.coerceIn(1, 60),
             tempo = tempo.coerceIn(30f, 300f),
             exportQualityScale = qualityScale.coerceIn(0.1f, 4f),
@@ -1665,6 +1674,8 @@ class EditorViewModel(
         }
         val playing = mixer.isPlaying
         val baseClips = project.baseVideoTrack?.clips.orEmpty()
+        // Export frame shape (picture format), so the preview shows the bars
+        val frameAspect = project.outputResolution().let { it.width.toFloat() / it.height }
         // A clip owns [timelineStartMs, timelineEndMs); the end is exclusive so
         // that a playhead resting exactly on a cut point shows the next clip.
         // Exception: when the playhead rests exactly on a clip's end (e.g. right
@@ -1683,7 +1694,15 @@ class EditorViewModel(
             val idx = baseClips.indexOfFirst { it.id == clip.id }
             val nextClip = baseClips.getOrNull(idx + 1)
             VideoPreviewState(
-                clipPath = clip.uri,
+                // Photos are drawn by the preview itself, not the player
+                clipPath = if (clip.isImage) null else clip.uri,
+                baseImagePath = if (clip.isImage) clip.uri else null,
+                baseImageOpacity = if (clip.isImage) {
+                    clip.fadeGainAt(posMs - clip.offsetMs, clip.timelineDurationMs)
+                } else 1f,
+                baseImageZoom = if (clip.isImage && clip.kenBurns) {
+                    Slideshow.kenBurnsZoom(posMs - clip.offsetMs, clip.timelineDurationMs)
+                } else 1f,
                 sourceMs = sourceMs,
                 isPlaying = playing,
                 clipId = clip.id,
@@ -1692,9 +1711,11 @@ class EditorViewModel(
                 flipVertical = clip.flipVertical,
                 displayWidth = clip.displayWidth,
                 displayHeight = clip.displayHeight,
-                nextClipPath = nextClip?.uri,
+                nextClipPath = nextClip?.takeIf { !it.isImage }?.uri,
                 msToClipEnd = (clip.timelineEndMs - posMs).coerceAtLeast(0L),
                 overlays = overlayPreviewsAt(project, posMs),
+                frameAspect = frameAspect,
+                transition = transitionPreviewAt(project, posMs),
             )
         } else {
             VideoPreviewState(
@@ -1703,6 +1724,7 @@ class EditorViewModel(
                 isPlaying = playing,
                 clipId = null,
                 overlays = overlayPreviewsAt(project, posMs),
+                frameAspect = frameAspect,
             )
         }
     }
@@ -1742,9 +1764,161 @@ class EditorViewModel(
             }
     }
 
+    // ====================================================================
+    // VIDEO — clip transitions (UI in TransitionUi.kt)
+    // ====================================================================
+
+    private val _transitionEditClipId = MutableStateFlow<String?>(null)
+
+    /** Base-track clip whose transition dialog is open (null = closed). */
+    val transitionEditClipId: StateFlow<String?> = _transitionEditClipId.asStateFlow()
+
+    fun openTransitionEditor(clipId: String) {
+        _transitionEditClipId.value = clipId
+    }
+
+    fun closeTransitionEditor() {
+        _transitionEditClipId.value = null
+    }
+
+    /** Current transition after [clipId] (null = hard cut). */
+    fun transitionOf(clipId: String): VideoTransition? =
+        currentProject?.allVideoClips?.firstOrNull { it.id == clipId }?.transitionOut
+
+    /** Sets (or removes, with null) the transition from [clipId] to the next clip. Undoable. */
+    fun setTransition(clipId: String, transition: VideoTransition?) {
+        val project = currentProject ?: return
+        val track = project.videoTracks.firstOrNull { t -> t.clips.any { it.id == clipId } } ?: return
+        val updated = project.updateVideoTrack(track.id) { t ->
+            t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id == clipId) c.copy(transitionOut = transition) else c
+                }.toMutableList(),
+            )
+        }
+        publish(updated)
+    }
+
+    /** Loads a still frame of a clip for the transition preview (thumbnail cache). */
+    suspend fun loadTransitionFrame(clip: VideoClip, sourceMs: Long, widthPx: Int): Bitmap? =
+        thumbnailCache.getThumbnail(clip, sourceMs, widthPx.coerceIn(64, 1280))
+
     /** Loads a still-image overlay frame for the preview (cached by the thumbnail cache). */
     suspend fun loadOverlayImage(uri: String, widthPx: Int): Bitmap? =
-        thumbnailCache.getImage(uri, widthPx.coerceAtLeast(64))
+        if (TextOverlayCompositor.isTextImage(uri)) {
+            // Text PNGs need their alpha channel (the thumbnail cache stores JPEG)
+            withContext(Dispatchers.IO) { TextOverlayCompositor.loadBitmap(uri) }
+        } else {
+            thumbnailCache.getImage(uri, widthPx.coerceAtLeast(64))
+        }
+
+    // ====================================================================
+    // VIDEO — text / title overlays
+    // ====================================================================
+
+    /**
+     * Adds a text overlay clip at the playhead: the text is rendered to a
+     * transparent PNG and placed on the first overlay track that is free for
+     * the clip's duration (a new overlay track otherwise).
+     */
+    fun addTextOverlay(overlay: TextOverlay, position: TextOverlay.Position) {
+        val project = currentProject ?: return
+        if (overlay.text.isBlank()) return
+        if (project.baseVideoTrack == null) {
+            _messages.value = str(R.string.text_need_base_video)
+            return
+        }
+        val start = playheadMs.value.coerceAtLeast(0L)
+        val duration = VideoClip.DEFAULT_IMAGE_DURATION_MS
+        viewModelScope.launch {
+            try {
+                val rendered = withContext(Dispatchers.IO) {
+                    TextOverlayRenderer.renderToFile(appModule.appContext, overlay)
+                }
+                var working = currentProject ?: return@launch
+                var trackId = TextOverlay.findFreeOverlayTrack(working, start, start + duration)
+                if (trackId == null) {
+                    val newTrack = VideoTrack(
+                        id = working.videoTracks.size + 1,
+                        name = "Layer ${working.videoTracks.size + 1}",
+                        isOverlay = true,
+                    )
+                    working = working.addVideoTrack(newTrack)
+                    trackId = newTrack.id
+                }
+                val clip = VideoClip(
+                    uri = rendered.path,
+                    name = overlay.displayName,
+                    offsetMs = start,
+                    durationMs = duration,
+                    endTrimMs = duration,
+                    sourceWidth = rendered.width,
+                    sourceHeight = rendered.height,
+                    hasAudio = false,
+                    isImage = true,
+                    textOverlay = overlay,
+                    overlayScale = TextOverlay.overlayScaleFor(rendered.width),
+                    posX = 0.5f,
+                    posY = position.posY,
+                )
+                val updated = working.updateVideoTrack(trackId) { t ->
+                    t.copy(clips = (t.clips + clip).toMutableList())
+                }
+                publish(updated)
+                prepareProjectAsync(updated)
+                loadThumbnailAsync(clip, 0L)
+                selectVideoClip(clip.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Text overlay failed", e)
+                _messages.value = str(R.string.text_failed, e.message)
+            }
+        }
+    }
+
+    /**
+     * Replaces the text of the text clip [clipId]: re-renders the PNG and
+     * keeps timing, fades and any user size change (scaled by the new width).
+     * [position] moves the text to a preset (null = keep the current spot).
+     */
+    fun updateTextOverlay(clipId: String, overlay: TextOverlay, position: TextOverlay.Position?) {
+        if (overlay.text.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val rendered = withContext(Dispatchers.IO) {
+                    TextOverlayRenderer.renderToFile(appModule.appContext, overlay)
+                }
+                val project = currentProject ?: return@launch
+                val (track, old) = project.findVideoClip(clipId) ?: return@launch
+                val scale = if (old.sourceWidth > 0) {
+                    (old.overlayScale * rendered.width / old.sourceWidth)
+                        .coerceIn(VideoClip.MIN_OVERLAY_SCALE, VideoClip.MAX_OVERLAY_SCALE)
+                } else {
+                    TextOverlay.overlayScaleFor(rendered.width)
+                }
+                val newClip = old.copy(
+                    uri = rendered.path,
+                    name = overlay.displayName,
+                    sourceWidth = rendered.width,
+                    sourceHeight = rendered.height,
+                    textOverlay = overlay,
+                    overlayScale = scale,
+                    posY = position?.posY ?: old.posY,
+                )
+                val updated = project.updateVideoTrack(track.id) { t ->
+                    t.copy(clips = t.clips.map { if (it.id == clipId) newClip else it }.toMutableList())
+                }
+                publish(updated)
+                loadThumbnailAsync(newClip, 0L)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Text overlay update failed", e)
+                _messages.value = str(R.string.text_failed, e.message)
+            }
+        }
+    }
 
     // ====================================================================
     // VIDEO — track management
@@ -1938,15 +2112,21 @@ class EditorViewModel(
         offsetMs: Long? = null,
     ) {
         val project = currentProject ?: return
-        if (project.baseVideoTrack == null) {
-            _messages.value = str(R.string.need_base_video)
-            return
-        }
         val drop = _selectedVideoDropPoint.value
         val requestedTrackId = trackId
             ?: drop?.first
             ?: _selectedVideoTrackId.value
-        // Images go to an overlay (PiP) track only
+        // Slideshow: photos go to the base track unless an overlay (PiP)
+        // track is targeted explicitly
+        if (requestedTrackId?.let { project.findVideoTrack(it) }?.isOverlay != true) {
+            importImageToBaseInternal(uri, context, offsetMs)
+            return
+        }
+        if (project.baseVideoTrack == null) {
+            _messages.value = str(R.string.need_base_video)
+            return
+        }
+        // Explicit overlay target: the image becomes a PiP overlay clip
         var targetTrackId = requestedTrackId
             ?.takeIf { project.findVideoTrack(it)?.isOverlay == true }
             ?: project.overlayVideoTracks.firstOrNull()?.id
@@ -2007,6 +2187,66 @@ class EditorViewModel(
         }.onError { error ->
             _messages.value = error.localizedMessage(appModule.appContext)
         }
+    }
+
+    /**
+     * Imports a photo onto the base video track (slideshow): appended after
+     * the last base clip (or at the drop point), shown for
+     * [Slideshow.DEFAULT_SLIDE_DURATION_MS] and extendable with the trim
+     * handles. Works in projects without any video (the base track is
+     * created on the first import).
+     */
+    private suspend fun importImageToBaseInternal(uri: Uri, context: Context, offsetMs: Long?) {
+        val project = currentProject ?: return
+        val baseId = project.baseVideoTrack?.id
+        val drop = _selectedVideoDropPoint.value
+        val placeAt = offsetMs ?: drop?.second?.takeIf { baseId != null && drop.first == baseId }
+        _processingState.value = ProcessingState.Processing(0f, str(R.string.importing_image))
+
+        val result = importVideoUseCase.importImage(
+            project = project,
+            trackId = baseId,
+            uri = uri,
+            context = context,
+            durationMs = Slideshow.MAX_SLIDE_SOURCE_MS,
+        )
+
+        _processingState.value = ProcessingState.Idle
+
+        result.onSuccess { updated ->
+            val track = updated.baseVideoTrack
+            val newClip = track?.clips?.lastOrNull()
+            if (track != null && newClip != null && newClip.isImage) {
+                val others = track.clips.dropLast(1)
+                val sized = newClip.copy(endTrimMs = Slideshow.DEFAULT_SLIDE_DURATION_MS)
+                val placed = when {
+                    placeAt != null -> sized.copy(offsetMs = placeAt)
+                    others.isEmpty() -> sized
+                    else -> sized.copy(offsetMs = others.maxOf { it.timelineEndMs })
+                }
+                var withPosition = updated.updateVideoTrack(track.id) { t ->
+                    t.copy(clips = (others + placed).toMutableList())
+                }
+                if (placeAt != null) {
+                    withPosition = withPosition.updateVideoTrack(track.id) { it.withoutOverlaps() }
+                    _selectedVideoDropPoint.value = null
+                }
+                publish(withPosition)
+                prepareProjectAsync(withPosition)
+                loadThumbnailAsync(placed, 0L)
+                _messages.value = str(R.string.imported_x, placed.name)
+            } else {
+                publish(updated)
+                prepareProjectAsync(updated)
+            }
+        }.onError { error ->
+            _messages.value = error.localizedMessage(appModule.appContext)
+        }
+    }
+
+    /** Toggles the slow zoom (Ken Burns) of the selected photo clips. */
+    fun toggleSelectedVideoClipsKenBurns() {
+        updateSelectedVideoClips { if (it.isImage) it.copy(kenBurns = !it.kenBurns) else it }
     }
 
     // ====================================================================
@@ -2119,14 +2359,7 @@ class EditorViewModel(
      */
     fun moveVideoClipToTrack(fromTrackId: Int, toTrackId: Int, clipId: String, newOffsetMs: Long) {
         val project = currentProject ?: return
-        // Still images are PiP overlays: they cannot move to the base track
-        // (the preview player cannot play an image file)
-        val clip = project.findVideoClip(clipId)?.second
-        val target = project.findVideoTrack(toTrackId)
-        if (clip?.isImage == true && target?.isOverlay != true) {
-            _messages.value = str(R.string.images_only_overlay)
-            return
-        }
+        // Still images may sit on the base track too (slideshow photos)
         publish(project.moveVideoClipLinked(fromTrackId, toTrackId, clipId, newOffsetMs))
         _selectedVideoClipIds.value = setOf(clipId)
     }
@@ -2244,7 +2477,7 @@ class EditorViewModel(
         val relMs = split - clipStart
         val srcSplit = clip.startTrimMs + (relMs * clip.speed).toLong()
 
-        val left = clip.copy(endTrimMs = srcSplit, fadeOutMs = 0L)
+        val left = clip.copy(endTrimMs = srcSplit, fadeOutMs = 0L, transitionOut = null)
         val right = clip.copy(
             id = UUID.randomUUID().toString(),
             offsetMs = split,
@@ -2650,7 +2883,13 @@ class EditorViewModel(
      * Renders the whole video project (video tracks composited + audio
      * mixed) to an MP4 file and copies it to the destination SAF URI.
      */
-    fun exportVideo(uri: Uri) {
+    fun exportVideo(uri: Uri) = exportVideoTo(uri)
+
+    /** Renders the project to MP4 and saves it straight into the gallery (Movies/VideomatorNG). */
+    fun exportVideoToGallery() = exportVideoTo(null)
+
+    /** [uri] = SAF destination, or null to save into the gallery. */
+    private fun exportVideoTo(uri: Uri?) {
         val project = currentProject ?: return
         if (project.allVideoClips.isEmpty()) {
             _messages.value = str(R.string.nothing_to_export)
@@ -2678,15 +2917,27 @@ class EditorViewModel(
                 }
 
                 _processingState.value = ProcessingState.Processing(0.98f, str(R.string.saving))
-                withContext(Dispatchers.IO) {
-                    appModule.appContext.contentResolver.openOutputStream(uri)?.use { os ->
-                        File(path).inputStream().use { input -> input.copyTo(os) }
-                    } ?: throw IllegalStateException("Cannot open output stream")
+                val savedUri = withContext(Dispatchers.IO) {
+                    try {
+                        if (uri == null) {
+                            org.videomator.data.file.GalleryExporter.saveVideo(
+                                appModule.appContext,
+                                File(path),
+                                org.videomator.data.file.ExportNaming.fileName(project.name, "mp4"),
+                            )
+                        } else {
+                            appModule.appContext.contentResolver.openOutputStream(uri)?.use { os ->
+                                File(path).inputStream().use { input -> input.copyTo(os) }
+                            } ?: throw IllegalStateException("Cannot open output stream")
+                            uri
+                        }
+                    } finally {
+                        File(path).delete()
+                    }
                 }
-                File(path).delete()
 
                 _processingState.value = ProcessingState.Idle
-                _uiState.value = EditorUiState.ExportSuccess(uri.toString())
+                _uiState.value = EditorUiState.ExportSuccess(savedUri.toString(), inGallery = uri == null)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2740,6 +2991,16 @@ data class VideoPreviewState(
     val msToClipEnd: Long = Long.MAX_VALUE,
     /** PiP overlay clips active at the playhead (track order = z-order). */
     val overlays: List<OverlayPreviewState> = emptyList(),
+    /** Export frame aspect (width / height), 0 = unknown (use the clip's). */
+    val frameAspect: Float = 0f,
+    /** Photo on the base track under the playhead (slideshow), else null. */
+    val baseImagePath: String? = null,
+    /** Fade envelope of that photo (0..1, faded over black). */
+    val baseImageOpacity: Float = 1f,
+    /** Slow-zoom factor of that photo (1 = no zoom). */
+    val baseImageZoom: Float = 1f,
+    /** Clip transition active at the playhead (see TransitionUi.kt). */
+    val transition: TransitionPreviewState? = null,
 ) {
     companion object {
         val EMPTY = VideoPreviewState(null, 0L, false, null)
@@ -2785,5 +3046,5 @@ sealed class EditorUiState {
     data class Error(val message: String) : EditorUiState()
 
     /** Export completed successfully. */
-    data class ExportSuccess(val filePath: String) : EditorUiState()
+    data class ExportSuccess(val filePath: String, val inGallery: Boolean = false) : EditorUiState()
 }

@@ -300,4 +300,81 @@
         <item quantity="one">%1$d Spur</item>
         <item quantity="other">%1$d Spuren</item>
     </plurals>
+
+    <!-- Feature: Export in die Galerie + Teilen -->
+    <string name="action_share">Teilen</string>
+    <string name="share_export_title">Video teilen</string>
+    <string name="export_mp4_to_gallery">Video in der Galerie speichern (MP4)</string>
+    <string name="export_mp4_save_as">MP4 speichern unter …</string>
+    <string name="export_saved_to_gallery">Dein Video ist jetzt in der Galerie (Ordner Movies/VideomatorNG).</string>
+    <!-- Einfacher Modus & Einführung beim ersten Start (feature/simple-mode) -->
+    <string name="simple_mode_section">Bedienung</string>
+    <string name="simple_mode">Einfacher Modus</string>
+    <string name="simple_mode_sub">Blendet Profi-Werkzeuge aus (Metronom, A-B-Schleife, Tonhöhe, Bildrate, Exportqualität, Marker …)</string>
+    <string name="show_intro">Einführung anzeigen</string>
+    <string name="show_intro_sub">Zeigt die kurze Einführung vom ersten Start noch einmal</string>
+    <string name="onboarding_progress">Seite %1$d von %2$d</string>
+    <string name="onboarding_skip">Überspringen</string>
+    <string name="onboarding_back">Zurück</string>
+    <string name="onboarding_next">Weiter</string>
+    <string name="onboarding_start">Los geht\'s!</string>
+    <string name="onboarding_welcome_title">Willkommen bei VideomatorNG</string>
+    <string name="onboarding_welcome_text">Hier schneidest du deine eigenen Videos – direkt auf dem Handy, ohne Internet und ohne Konto.</string>
+    <string name="onboarding_import_title">Videos und Fotos holen</string>
+    <string name="onboarding_import_text">Lege ein neues Projekt an und tippe oben auf +. Wähle Videos, Fotos oder Musik von deinem Handy aus.</string>
+    <string name="onboarding_cut_title">Schneiden</string>
+    <string name="onboarding_cut_text">Tippe einen Clip an, schiebe die Abspielposition an die richtige Stelle und tippe auf die Schere. Am Rand des Clips ziehst du ihn kürzer. Vertippt? Tippe auf Rückgängig.</string>
+    <string name="onboarding_audio_title">Musik und Sprache</string>
+    <string name="onboarding_audio_text">Füge Musik als Tonspur hinzu oder nimm mit dem Mikrofon-Knopf deine Stimme auf. Tippe einen Clip an, um die Lautstärke zu ändern.</string>
+    <string name="onboarding_export_title">Fertig? Exportieren!</string>
+    <string name="onboarding_export_text">Tippe oben auf Exportieren, um dein Video als MP4-Datei zu speichern. Dann kannst du es zeigen oder abgeben.</string>
+    <string name="cd_video_project">Videoprojekt</string>
+    <string name="cd_audio_project">Audioprojekt</string>
+    <!-- Feature: Bildformat / Seitenverhältnis -->
+    <string name="aspect_ratio_title">Bildformat</string>
+    <string name="aspect_auto">Automatisch (wie der erste Clip)</string>
+    <string name="aspect_landscape">Querformat 16:9 (Fernseher, Beamer, YouTube)</string>
+    <string name="aspect_portrait">Hochformat 9:16 (Handy)</string>
+    <string name="aspect_square">Quadrat 1:1</string>
+    <string name="aspect_output_size">Videogröße: %1$d × %2$d Pixel</string>
+    <string name="aspect_bars_hint">Clips in einem anderen Format bekommen schwarze Ränder.</string>
+    <!-- Foto-Diashow (Fotos auf der Haupt-Videospur) -->
+    <string name="slideshow_zoom_off">Zoom-Effekt: aus</string>
+    <string name="slideshow_zoom_on">Zoom-Effekt: an</string>
+    <!-- Feature: Übergänge zwischen Clips -->
+    <string name="transition_to_next">Übergang zum nächsten Clip</string>
+    <string name="transition_none">Harter Schnitt (kein Übergang)</string>
+    <string name="transition_crossfade">Überblenden</string>
+    <string name="transition_dip_black">Über Schwarz</string>
+    <string name="transition_duration">Dauer</string>
+    <string name="transition_seconds">%1$s s</string>
+    <string name="transition_hint">Beim Überblenden werden die weggeschnittenen Teile der Videos benutzt. Gibt es keine, bleibt das erste oder letzte Bild kurz stehen.</string>
+    <string name="transition_marker">Übergang</string>
+    <!-- Text / title overlays -->
+    <string name="text_add">Text hinzufügen</string>
+    <string name="text_edit">Text bearbeiten</string>
+    <string name="text_label">Text</string>
+    <string name="text_placeholder">z. B. Mein Referat</string>
+    <string name="text_size">Größe</string>
+    <string name="text_size_small">Klein</string>
+    <string name="text_size_medium">Mittel</string>
+    <string name="text_size_large">Groß</string>
+    <string name="text_size_xlarge">Riesig</string>
+    <string name="text_color">Farbe</string>
+    <string name="text_color_white">Weiß</string>
+    <string name="text_color_black">Schwarz</string>
+    <string name="text_color_yellow">Gelb</string>
+    <string name="text_color_red">Rot</string>
+    <string name="text_color_blue">Blau</string>
+    <string name="text_color_green">Grün</string>
+    <string name="text_background">Dunkler Balken hinter dem Text</string>
+    <string name="text_position">Position</string>
+    <string name="text_pos_top">Oben</string>
+    <string name="text_pos_center">Mitte</string>
+    <string name="text_pos_bottom">Unten</string>
+    <string name="text_hint">Der Text erscheint 5 Sekunden lang an der Abspielposition. Auf der Zeitleiste kannst du ihn länger oder kürzer ziehen.</string>
+    <string name="text_ok">OK</string>
+    <string name="text_cancel">Abbrechen</string>
+    <string name="text_need_base_video">Zuerst ein Video importieren: Text wird über einem Video angezeigt</string>
+    <string name="text_failed">Text konnte nicht erstellt werden: %1$s</string>
 </resources>

@@ -300,4 +300,81 @@
         <item quantity="one">%1$d track</item>
         <item quantity="other">%1$d tracks</item>
     </plurals>
+
+    <!-- Feature: export to gallery + share -->
+    <string name="action_share">Share</string>
+    <string name="share_export_title">Share video</string>
+    <string name="export_mp4_to_gallery">Save video to gallery (MP4)</string>
+    <string name="export_mp4_save_as">Save MP4 as…</string>
+    <string name="export_saved_to_gallery">Your video is in the gallery (folder Movies/VideomatorNG).</string>
+    <!-- Simple mode & first-start introduction (feature/simple-mode) -->
+    <string name="simple_mode_section">Ease of use</string>
+    <string name="simple_mode">Simple mode</string>
+    <string name="simple_mode_sub">Hides professional tools (metronome, A-B loop, pitch, frame rate, export quality, markers …)</string>
+    <string name="show_intro">Show introduction</string>
+    <string name="show_intro_sub">Shows the short introduction from the first start again</string>
+    <string name="onboarding_progress">Page %1$d of %2$d</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_start">Let\'s go!</string>
+    <string name="onboarding_welcome_title">Welcome to VideomatorNG</string>
+    <string name="onboarding_welcome_text">Edit your own videos right on your phone – no internet, no account needed.</string>
+    <string name="onboarding_import_title">Add videos and photos</string>
+    <string name="onboarding_import_text">Create a new project and tap + at the top. Pick videos, photos or music from your phone.</string>
+    <string name="onboarding_cut_title">Cut</string>
+    <string name="onboarding_cut_text">Tap a clip, move the playhead to the right spot and tap the scissors. Drag the clip edges to make it shorter. Made a mistake? Tap Undo.</string>
+    <string name="onboarding_audio_title">Music and voice</string>
+    <string name="onboarding_audio_text">Add music on an audio track or record your voice with the microphone button. Tap a clip to change its volume.</string>
+    <string name="onboarding_export_title">Done? Export!</string>
+    <string name="onboarding_export_text">Tap the export button at the top to save your video as an MP4 file. Then you can show it or hand it in.</string>
+    <string name="cd_video_project">Video project</string>
+    <string name="cd_audio_project">Audio project</string>
+    <!-- Feature: picture format / aspect ratio -->
+    <string name="aspect_ratio_title">Picture format</string>
+    <string name="aspect_auto">Automatic (like the first clip)</string>
+    <string name="aspect_landscape">Landscape 16:9 (TV, projector, YouTube)</string>
+    <string name="aspect_portrait">Portrait 9:16 (phone, stories)</string>
+    <string name="aspect_square">Square 1:1</string>
+    <string name="aspect_output_size">Video size: %1$d × %2$d pixels</string>
+    <string name="aspect_bars_hint">Clips with a different shape get black bars.</string>
+    <!-- Photo slideshow (photos on the base video track) -->
+    <string name="slideshow_zoom_off">Zoom effect: off</string>
+    <string name="slideshow_zoom_on">Zoom effect: on</string>
+    <!-- Feature: clip transitions -->
+    <string name="transition_to_next">Transition to next clip</string>
+    <string name="transition_none">Hard cut (no transition)</string>
+    <string name="transition_crossfade">Crossfade</string>
+    <string name="transition_dip_black">Fade through black</string>
+    <string name="transition_duration">Duration</string>
+    <string name="transition_seconds">%1$s s</string>
+    <string name="transition_hint">The crossfade uses the parts of the videos you trimmed away. If there are none, the first or last picture is held.</string>
+    <string name="transition_marker">Transition</string>
+    <!-- Text / title overlays -->
+    <string name="text_add">Add text</string>
+    <string name="text_edit">Edit text</string>
+    <string name="text_label">Text</string>
+    <string name="text_placeholder">e.g. My presentation</string>
+    <string name="text_size">Size</string>
+    <string name="text_size_small">Small</string>
+    <string name="text_size_medium">Medium</string>
+    <string name="text_size_large">Large</string>
+    <string name="text_size_xlarge">Huge</string>
+    <string name="text_color">Color</string>
+    <string name="text_color_white">White</string>
+    <string name="text_color_black">Black</string>
+    <string name="text_color_yellow">Yellow</string>
+    <string name="text_color_red">Red</string>
+    <string name="text_color_blue">Blue</string>
+    <string name="text_color_green">Green</string>
+    <string name="text_background">Dark bar behind the text</string>
+    <string name="text_position">Position</string>
+    <string name="text_pos_top">Top</string>
+    <string name="text_pos_center">Center</string>
+    <string name="text_pos_bottom">Bottom</string>
+    <string name="text_hint">The text appears at the playhead for 5 seconds. You can make it longer or shorter on the timeline.</string>
+    <string name="text_ok">OK</string>
+    <string name="text_cancel">Cancel</string>
+    <string name="text_need_base_video">Import a video first: text is shown on top of a video</string>
+    <string name="text_failed">Could not create the text: %1$s</string>
 </resources>

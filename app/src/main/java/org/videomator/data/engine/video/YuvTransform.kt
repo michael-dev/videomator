@@ -410,6 +410,12 @@ object YuvTransform {
         if (opacity <= 0f) return base
         var targetW = (base.width * scale.coerceIn(0.01f, 1f)).roundToInt()
         var targetH = (targetW.toFloat() * overlay.height / overlay.width).roundToInt()
+        // Taller than the frame (e.g. portrait overlay in a landscape export):
+        // shrink both edges instead of squashing the height only
+        if (targetH > base.height) {
+            targetW = (targetW.toFloat() * base.height / targetH).roundToInt()
+            targetH = base.height
+        }
         targetW = YuvFrame.even(targetW.coerceIn(2, base.width))
         targetH = YuvFrame.even(targetH.coerceIn(2, base.height))
 

@@ -53,6 +53,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -173,11 +174,21 @@ fun VideoPreview(
     } else {
         configuration.screenHeightDp * 0.45f
     }
+    // The container has the EXPORT frame shape (picture format); the base
+    // clip is fitted inside it with black bars, exactly like the export.
+    val frameRatio = if (previewState.frameAspect > 0f) previewState.frameAspect else displayRatio
     var containerW = maxWDp.toFloat()
-    var containerH = containerW / displayRatio
+    var containerH = containerW / frameRatio
     if (containerH > maxHDp) {
         containerH = maxHDp
-        containerW = containerH * displayRatio
+        containerW = containerH * frameRatio
+    }
+    // Base clip box: the clip's display aspect fitted into the frame
+    var contentW = containerW
+    var contentH = contentW / displayRatio
+    if (contentH > containerH) {
+        contentH = containerH
+        contentW = contentH * displayRatio
     }
 
     // The TextureView is laid out with the aspect BEFORE the user rotation
@@ -185,8 +196,8 @@ fun VideoPreview(
     // so the stretched frame fills it exactly; the graphicsLayer then rotates
     // it by the user rotation. For 90/270 the child is the container swapped
     // and the rotation maps it exactly onto the container.
-    val childW = if (userSwaps) containerH else containerW
-    val childH = if (userSwaps) containerW else containerH
+    val childW = if (userSwaps) contentH else contentW
+    val childH = if (userSwaps) contentW else contentH
 
     Box(
         modifier = modifier
@@ -214,7 +225,8 @@ fun VideoPreview(
             // export: rotation -> flips), rotation on the view itself.
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .size(contentW.dp, contentH.dp)
+                    .clip(RectangleShape)
                     .graphicsLayer {
                         if (previewState.flipHorizontal) scaleX = -1f
                         if (previewState.flipVertical) scaleY = -1f
@@ -229,18 +241,32 @@ fun VideoPreview(
                 )
             }
 
+            // Photo on the base track (slideshow) covers the idle player
+            BaseImagePreviewLayer(previewState, viewModel, containerW, containerH)
+            // Clip transition (crossfade still / dip to black) over the base frame
+            TransitionPreviewLayer(
+                state = previewState.transition,
+                viewModel = viewModel,
+                widthPx = (containerW * density).toInt(),
+            )
+
             // PiP overlays active at the playhead, composited over the base
             // frame in track order (later tracks on top), positioned like in
             // the export: width = overlayScale * container width, aspect from
             // the source display size, centered at (posX, posY).
             previewState.overlays.forEach { ov ->
-                val owDp = containerW * ov.overlayScale
+                var owDp = containerW * ov.overlayScale
                 val aspect = if (ov.displayWidth > 0 && ov.displayHeight > 0) {
                     ov.displayWidth.toFloat() / ov.displayHeight
                 } else {
                     1f
                 }
-                val ohDp = owDp / aspect
+                var ohDp = owDp / aspect
+                // Taller than the frame: shrink both edges (same as export)
+                if (ohDp > containerH) {
+                    ohDp = containerH
+                    owDp = ohDp * aspect
+                }
                 // Content before the user rotation (player/decoder already
                 // applied the source rotation): swapped box for 90/270.
                 val ovRot = ((ov.userRotation % 360) + 360) % 360
@@ -1171,6 +1197,14 @@ private fun VideoTrackLane(
             )
         }
 
+        // Transition buttons at the cuts of the base track
+        TransitionMarkers(
+            track = track,
+            dpPerMs = dpPerMs,
+            laneHeight = height,
+            onClick = { viewModel.openTransitionEditor(it) },
+        )
+
         // Drop-point marker: where the next video import will land
         if (dropPointMs != null) {
             Box(
@@ -1408,6 +1442,7 @@ fun VideoClipSettingsSheet(
     viewModel: EditorViewModel,
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
+    onEditText: (String) -> Unit = {},
 ) {
     val selectedClipIds by viewModel.selectedVideoClipIds.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
@@ -1437,6 +1472,13 @@ fun VideoClipSettingsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(12.dp))
+            if (clip.isText) {
+                Button(
+                    onClick = { onEditText(clip.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.text_edit)) }
+                Spacer(Modifier.height(12.dp))
+            }
 
             // Rotate + flips
             Row(
@@ -1451,6 +1493,16 @@ fun VideoClipSettingsSheet(
                 }
                 OutlinedButton(onClick = { viewModel.toggleSelectedVideoClipsFlipVertical() }) {
                     Text(if (clip.flipVertical) stringResource(R.string.flip_v_on) else stringResource(R.string.flip_v))
+                }
+            }
+            // Slow zoom for photos on the base track (slideshow)
+            if (clip.isImage && !isOverlay) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { viewModel.toggleSelectedVideoClipsKenBurns() }) {
+                    Text(
+                        if (clip.kenBurns) stringResource(R.string.slideshow_zoom_on)
+                        else stringResource(R.string.slideshow_zoom_off)
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))

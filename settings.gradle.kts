@@ -15,5 +15,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Videomator"
+rootProject.name = "VideomatorNG"
 include(":app")

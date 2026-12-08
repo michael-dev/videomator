@@ -1,7 +1,9 @@
-# Videomator
+# VideomatorNG
+
+> Fork of [Videomator](https://git.naxod.com/luca/videomator) by Naxod, extended for use by school students (German UI, simpler workflow). Fork releases with APKs: [GitHub Releases](https://github.com/michael-dev/videomator/releases). The F-Droid build below is the original upstream app.
 
 <p align="center">
-  <img src="videomator-icon.png" alt="Videomator Icon" width="160"/>
+  <img src="videomator-icon.png" alt="VideomatorNG Icon" width="160"/>
 </p>
 
 <p align="center"><em>Open-source multi-track video &amp; audio editor for Android</em></p>

@@ -1,13 +1,15 @@
 package org.videomator.presentation.screen.editor
 
+import androidx.compose.material.icons.filled.Compare
+import org.videomator.domain.model.video.VideoTransitions
 import androidx.compose.ui.res.stringResource
 import org.videomator.presentation.quantityString
 import org.videomator.R
+import org.videomator.domain.model.video.TextOverlay
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -122,6 +124,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.videomator.data.engine.playback.AudioPcmCache
 import org.videomator.domain.model.audio.ClipPreset
+import org.videomator.presentation.EditorTool
+import org.videomator.presentation.LocalSimpleMode
 import org.videomator.domain.model.audio.Project
 import org.videomator.domain.model.state.TimelineMarker
 import org.videomator.domain.model.audio.Track
@@ -129,7 +133,9 @@ import org.videomator.domain.model.audio.TrackClip
 import org.videomator.domain.model.state.PlaybackState
 import org.videomator.domain.model.state.ProcessingState
 import org.videomator.domain.model.state.TimelineState
+import org.videomator.domain.model.video.AspectRatio
 import org.videomator.domain.model.video.VideoResolution
+import org.videomator.domain.model.video.effectiveAspectRatio
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -181,6 +187,9 @@ fun EditorScreen(
     var showProjectSettings by remember { mutableStateOf(false) }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
+    // Text overlays: new text dialog / id of the text clip being edited
+    var showAddText by remember { mutableStateOf(false) }
+    var editTextClipId by remember { mutableStateOf<String?>(null) }
     var showRecordDialog by remember { mutableStateOf(false) }
     var trackSettingsId by remember { mutableStateOf<Int?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -308,12 +317,35 @@ fun EditorScreen(
         if (uri != null) viewModel.exportProject(uri, "mp4")
     }
 
+    // Gallery export (Movies/VideomatorNG). Android 7–9 needs the storage
+    // permission; if it is denied, fall back to "Save as…".
+    val galleryPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.exportVideoToGallery()
+        else exportMp4Picker.launch(exportFileName("mp4"))
+    }
+
+    fun exportToGallery() {
+        val needsPermission = org.videomator.data.file.GalleryExporter.needsLegacyWritePermission &&
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsPermission) {
+            galleryPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            viewModel.exportVideoToGallery()
+        }
+    }
+
     // React to one-shot UI states
     LaunchedEffect(uiState) {
         when (val s = uiState) {
             is EditorUiState.Error -> errorMessage = s.message
             is EditorUiState.ExportSuccess -> {
-                infoMessage = context.getString(R.string.export_completed)
+                infoMessage = context.getString(
+                    if (s.inGallery) R.string.export_saved_to_gallery else R.string.export_completed
+                )
                 exportedUri = runCatching { Uri.parse(s.filePath) }.getOrNull()
             }
             else -> {}
@@ -358,40 +390,25 @@ fun EditorScreen(
             title = { Text(stringResource(R.string.title_done)) },
             text = { Text(msg) },
             confirmButton = {
-                Button(onClick = { infoMessage = null; exportedUri = null }) { Text(stringResource(R.string.ok)) }
+                TextButton(onClick = { infoMessage = null; exportedUri = null }) { Text(stringResource(R.string.ok)) }
             },
             dismissButton = if (exportedUri != null) {
                 {
-                    Button(onClick = {
-                        val uri = exportedUri
-                        infoMessage = null
-                        exportedUri = null
-                        if (uri != null) {
-                            val name = runCatching {
-                                context.contentResolver.query(
-                                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
-                                )?.use { c ->
-                                    if (c.moveToFirst()) c.getString(0) else null
-                                }
-                            }.getOrNull()
-                            val ext = name?.substringAfterLast('.', "")?.lowercase()
-                                ?: uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase()
-                                ?: ""
-                            val mime = when (ext) {
-                                "wav" -> "audio/x-wav"
-                                "m4a" -> "audio/mp4"
-                                "mp4" -> "video/mp4"
-                                else -> "*/*"
-                            }
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(uri, mime)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(intent, context.getString(R.string.open_with)))
-                            }
-                        }
-                    }) { Text(stringResource(R.string.action_open)) }
+                    Row {
+                        OutlinedButton(onClick = {
+                            val uri = exportedUri
+                            infoMessage = null
+                            exportedUri = null
+                            if (uri != null) ExportActions.open(context, uri)
+                        }) { Text(stringResource(R.string.action_open)) }
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = {
+                            val uri = exportedUri
+                            infoMessage = null
+                            exportedUri = null
+                            if (uri != null) ExportActions.share(context, uri)
+                        }) { Text(stringResource(R.string.action_share)) }
+                    }
                 }
             } else null
         )
@@ -507,8 +524,13 @@ fun EditorScreen(
                     if (hasVideo) {
                         Button(onClick = {
                             showExportDialog = false
+                            exportToGallery()
+                        }) { Text(stringResource(R.string.export_mp4_to_gallery)) }
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(onClick = {
+                            showExportDialog = false
                             exportMp4Picker.launch(exportFileName("mp4"))
-                        }) { Text("MP4 (H.264 + AAC)") }
+                        }) { Text(stringResource(R.string.export_mp4_save_as)) }
                         Spacer(Modifier.height(4.dp))
                     }
                     if (hasAudio) {
@@ -555,12 +577,42 @@ fun EditorScreen(
             ProjectSettingsDialog(
                 project = project,
                 onDismiss = { showProjectSettings = false },
-                onApply = { name, resolution, frameRate, tempo, quality ->
-                    viewModel.applyProjectSettings(name, resolution, frameRate, tempo, quality)
+                onApply = { name, resolution, frameRate, tempo, quality, aspect ->
+                    viewModel.applyProjectSettings(name, resolution, frameRate, tempo, quality, aspect)
                 },
             )
         } else {
             showProjectSettings = false
+        }
+    }
+
+    // Text overlays: add dialog (top menu) and edit dialog (clip settings)
+    if (showAddText) {
+        TextOverlayDialog(
+            initial = null,
+            initialPosition = null,
+            onDismiss = { showAddText = false },
+            onConfirm = { overlay, pos ->
+                showAddText = false
+                viewModel.addTextOverlay(overlay, pos ?: TextOverlay.Position.BOTTOM)
+            },
+        )
+    }
+    editTextClipId?.let { clipId ->
+        val textClip = (uiState as? EditorUiState.Loaded)?.project?.findVideoClip(clipId)?.second
+        val params = textClip?.textOverlay
+        if (textClip == null || params == null) {
+            editTextClipId = null
+        } else {
+            TextOverlayDialog(
+                initial = params,
+                initialPosition = TextOverlay.Position.fromPosY(textClip.posY),
+                onDismiss = { editTextClipId = null },
+                onConfirm = { overlay, pos ->
+                    editTextClipId = null
+                    viewModel.updateTextOverlay(clipId, overlay, pos)
+                },
+            )
         }
     }
 
@@ -573,11 +625,18 @@ fun EditorScreen(
         )
     }
 
+    // Transition dialog (toolbar button or marker at a cut)
+    TransitionDialogHost(viewModel)
+
     // Clip settings sheet (opened by the gear button in the function bar)
     if (showClipSettings && selectedVideoClipIds.isNotEmpty()) {
         VideoClipSettingsSheet(
             viewModel = viewModel,
             onDismiss = { showClipSettings = false },
+            onEditText = { clipId ->
+                showClipSettings = false
+                editTextClipId = clipId
+            },
             onDelete = {
                 showClipSettings = false
                 showDeleteConfirm = true
@@ -682,6 +741,13 @@ fun EditorScreen(
                                 expanded = showTopMenu,
                                 onDismissRequest = { showTopMenu = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.text_add)) },
+                                    onClick = {
+                                        showTopMenu = false
+                                        showAddText = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.save_as)) },
                                     onClick = {
@@ -802,6 +868,12 @@ fun EditorScreen(
                             viewModel.fitToContent(timelineViewportDp)
                         },
                         onZoomToSelection = { viewModel.zoomToSelection(timelineViewportDp) },
+                        canTransition = selectedVideoClipIds.size == 1 && project.baseVideoTrack?.let {
+                            VideoTransitions.canHaveTransition(it, selectedVideoClipIds.first())
+                        } == true,
+                        onTransition = if (project.videoTracks.isNotEmpty()) ({
+                            selectedVideoClipIds.firstOrNull()?.let { viewModel.openTransitionEditor(it) }
+                        }) else null,
                     )
 
                     if (project.videoTracks.isNotEmpty()) {
@@ -1078,8 +1150,12 @@ internal fun EditToolbar(
     onZoomOut: () -> Unit,
     onFit: () -> Unit,
     onZoomToSelection: () -> Unit,
+    canTransition: Boolean = false,
+    onTransition: (() -> Unit)? = null,
 ) {
     val hasSelection = selectionCount > 0
+    // Simple mode hides the pro tools (see EditorTool)
+    val simple = LocalSimpleMode.current
     Surface(tonalElevation = 2.dp) {
         Row(
             modifier = Modifier
@@ -1108,8 +1184,10 @@ internal fun EditToolbar(
             IconButton(onClick = onSplit, enabled = hasSelection && canSplit, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Filled.ContentCut, contentDescription = stringResource(R.string.split_at_playhead))
             }
-            IconButton(onClick = onMerge, enabled = hasSelection && canMerge, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.CallMerge, contentDescription = stringResource(R.string.merge_selected))
+            if (EditorTool.MERGE.isVisible(simple)) {
+                IconButton(onClick = onMerge, enabled = hasSelection && canMerge, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.CallMerge, contentDescription = stringResource(R.string.merge_selected))
+                }
             }
             IconButton(onClick = onDuplicateSelected, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.duplicate_selected))
@@ -1122,11 +1200,13 @@ internal fun EditToolbar(
                 )
             }
             // Fine positioning of the selection by one grid step
-            IconButton(onClick = onNudgeBack, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ChevronLeft, contentDescription = stringResource(R.string.nudge_left))
-            }
-            IconButton(onClick = onNudgeForward, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.ChevronRight, contentDescription = stringResource(R.string.nudge_right))
+            if (EditorTool.NUDGE.isVisible(simple)) {
+                IconButton(onClick = onNudgeBack, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ChevronLeft, contentDescription = stringResource(R.string.nudge_left))
+                }
+                IconButton(onClick = onNudgeForward, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.ChevronRight, contentDescription = stringResource(R.string.nudge_right))
+                }
             }
             IconButton(
                 onClick = onOpenClipSettings,
@@ -1138,8 +1218,16 @@ internal fun EditToolbar(
                     contentDescription = stringResource(R.string.clip_functions),
                 )
             }
-            IconButton(onClick = onZoomToSelection, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Crop, contentDescription = stringResource(R.string.zoom_to_selection))
+            if (EditorTool.ZOOM_TO_SELECTION.isVisible(simple)) {
+                IconButton(onClick = onZoomToSelection, enabled = hasSelection, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Crop, contentDescription = stringResource(R.string.zoom_to_selection))
+                }
+            }
+            // Transition from the selected base clip to the next one
+            if (onTransition != null) {
+                IconButton(onClick = onTransition, enabled = canTransition, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Compare, contentDescription = stringResource(R.string.transition_to_next))
+                }
             }
 
             ToolbarDivider()
@@ -1148,10 +1236,12 @@ internal fun EditToolbar(
             IconButton(onClick = onRecord, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Filled.Mic, contentDescription = stringResource(R.string.record_audio))
             }
-            IconButton(onClick = onAddMarker, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.Flag, contentDescription = stringResource(R.string.add_marker))
+            if (EditorTool.MARKERS.isVisible(simple)) {
+                IconButton(onClick = onAddMarker, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Flag, contentDescription = stringResource(R.string.add_marker))
+                }
             }
-            IconButton(onClick = onToggleMetronome, modifier = Modifier.size(36.dp)) {
+            if (EditorTool.METRONOME.isVisible(simple)) IconButton(onClick = onToggleMetronome, modifier = Modifier.size(36.dp)) {
                 Icon(
                     Icons.Filled.MusicNote,
                     contentDescription = stringResource(R.string.metronome),
@@ -1162,20 +1252,25 @@ internal fun EditToolbar(
                     }
                 )
             }
-            // A-B loop marks at the playhead
-            TextButton(onClick = onToggleLoopStart, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("A${loopRange?.let { " " + formatTimeMs(it.first) } ?: ""}")
-            }
-            TextButton(onClick = onToggleLoopEnd, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("B${loopRange?.let { " " + formatTimeMs(it.second) } ?: ""}")
+            // A-B loop marks at the playhead (an active loop stays
+            // clearable even in simple mode, so it can never get stuck)
+            if (EditorTool.AB_LOOP.isVisible(simple)) {
+                TextButton(onClick = onToggleLoopStart, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("A${loopRange?.let { " " + formatTimeMs(it.first) } ?: ""}")
+                }
+                TextButton(onClick = onToggleLoopEnd, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text("B${loopRange?.let { " " + formatTimeMs(it.second) } ?: ""}")
+                }
             }
             if (loopRange != null) {
                 IconButton(onClick = onClearLoop, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.clear_loop))
                 }
             }
-            TextButton(onClick = onToggleSnap, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text(if (snapEnabled) stringResource(R.string.snap_on) else stringResource(R.string.snap_off))
+            if (EditorTool.SNAP_TOGGLE.isVisible(simple)) {
+                TextButton(onClick = onToggleSnap, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(if (snapEnabled) stringResource(R.string.snap_on) else stringResource(R.string.snap_off))
+                }
             }
 
             ToolbarDivider()
@@ -2495,13 +2590,15 @@ private fun SaveAsDialog(
 private fun ProjectSettingsDialog(
     project: Project,
     onDismiss: () -> Unit,
-    onApply: (name: String, resolution: VideoResolution?, frameRate: Int, tempo: Float, quality: Float) -> Unit,
+    onApply: (name: String, resolution: VideoResolution?, frameRate: Int, tempo: Float, quality: Float, aspect: AspectRatio) -> Unit,
 ) {
     var name by remember(project.id) { mutableStateOf(project.name) }
     var resolution by remember(project.id) { mutableStateOf(project.resolution) }
+    var aspect by remember(project.id) { mutableStateOf(project.effectiveAspectRatio) }
     var frameRate by remember(project.id) { mutableStateOf(project.frameRate) }
     var tempo by remember(project.id) { mutableStateOf(project.tempo) }
     var quality by remember(project.id) { mutableStateOf(project.exportQualityScale) }
+    val simple = LocalSimpleMode.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2537,8 +2634,16 @@ private fun ProjectSettingsDialog(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    // Picture format (16:9 / 9:16 / 1:1 / auto) + resulting size
+                    AspectRatioPicker(
+                        project = project,
+                        selected = aspect,
+                        resolution = resolution,
+                        onSelect = { aspect = it },
+                    )
+                    // Tier = shorter edge, so the label works for every format
                     val resolutions = listOf(null to stringResource(R.string.source_resolution)) +
-                        VideoResolution.ALL.map { it to "${it.height}p (${it.width}×${it.height})" }
+                        VideoResolution.ALL.map { it to "${minOf(it.width, it.height)}p" }
                     resolutions.forEach { (res, label) ->
                         Row(
                             modifier = Modifier
@@ -2554,12 +2659,12 @@ private fun ProjectSettingsDialog(
                             Text(label, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    Text(
+                    if (EditorTool.FRAME_RATE.isVisible(simple)) Text(
                         stringResource(R.string.frame_rate),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    listOf(24, 25, 30, 50, 60).forEach { fps ->
+                    if (EditorTool.FRAME_RATE.isVisible(simple)) listOf(24, 25, 30, 50, 60).forEach { fps ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2576,7 +2681,8 @@ private fun ProjectSettingsDialog(
                     }
                 }
 
-                // Tempo (drives the metronome)
+                // Tempo (drives the metronome) and export quality: pro settings
+                if (!simple) {
                 Text(
                     "Tempo",
                     style = MaterialTheme.typography.labelLarge,
@@ -2611,12 +2717,13 @@ private fun ProjectSettingsDialog(
                         Text(qualityLabel(scale, label), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+                } // !simple
             }
         },
         confirmButton = {
             // One apply call = one publish = one undo step
             Button(onClick = {
-                onApply(name, resolution, frameRate, tempo, quality)
+                onApply(name, resolution, frameRate, tempo, quality, aspect)
                 onDismiss()
             }) { Text(stringResource(R.string.action_apply)) }
         },
@@ -2667,7 +2774,7 @@ private fun TrackSettingsSheet(
                 range = 0f..2f,
                 onCommit = { viewModel.setTrackVolume(track.id, it) }
             )
-            SettingSlider(
+            if (EditorTool.TRACK_PAN.isVisible(LocalSimpleMode.current)) SettingSlider(
                 label = stringResource(R.string.pan),
                 valueText = when {
                     track.pan < -0.5f -> "L ${track.pan}"
@@ -2766,7 +2873,7 @@ private fun ClipSettingsSheet(
                 range = 0f..TrackClip.MAX_VOLUME,
                 onCommit = { viewModel.setSelectedClipsVolume(it) }
             )
-            SettingSlider(
+            if (EditorTool.PITCH.isVisible(LocalSimpleMode.current)) SettingSlider(
                 label = stringResource(R.string.pitch),
                 valueText = if (clip.pitch == 0f) "0 st" else "${clip.pitch.roundToInt()} st",
                 value = clip.pitch,
